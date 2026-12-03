@@ -4,8 +4,8 @@ A queue TUI for [yt-dlp](https://github.com/yt-dlp/yt-dlp): paste URLs, pick the
 exact video and audio streams, and watch several downloads at once.
 
 It is a single Go binary. It downloads its own `yt-dlp` and `deno` into a cache
-directory; a prebuilt binary needs only `ffmpeg`. Installing from source also
-requires Go 1.26.5+.
+directory, and it merges the usual MP4 video+audio pair itself, so it needs no
+`ffmpeg` for the common case. Installing from source requires Go 1.26.5+.
 
 ```
 ┌ ytd — yt-dlp queue                                    out ~/Downloads
@@ -30,8 +30,9 @@ requires Go 1.26.5+.
 
 The installers download the current source, build `ytd`, and install it. They
 require Go 1.26.5+ and an internet connection. The app downloads and updates its
-own `yt-dlp` and `deno`; `ffmpeg` must be installed separately and available on
-`PATH` for merging separate video and audio streams.
+own `yt-dlp` and `deno`. `ffmpeg` is optional: ytd remuxes MP4 h264/h265/av1
+video with AAC audio on its own. Install it only for WebM/MKV pairs or for
+metadata and thumbnail embedding.
 
 ### Linux and macOS
 
@@ -72,7 +73,7 @@ ytd --update                 # refresh the managed yt-dlp and deno
 
 `--check` prints the version, the resolved yt-dlp (with its version), ffmpeg,
 the JavaScript runtime, the yt-dlp config it found, the merge container and the
-output directory. It exits non-zero when yt-dlp or ffmpeg is missing.
+output directory. It exits non-zero when yt-dlp is missing; ffmpeg is optional.
 
 ## Keys
 
@@ -108,10 +109,19 @@ streams, `Enter` applies, `Esc` cancels.
   config and drives the compatibility matrix: `mp4` accepts h264/h265/av1 with
   aac/mp3/ac3/eac3/alac, `webm` takes vp8/vp9/av1 with opus/vorbis, and `mkv`
   takes anything.
-- **Streams are fetched separately.** The first run downloads yt-dlp and deno
-  into `<cache>/ytd/bin` (`~/.cache/ytd/bin` on Linux, `~/Library/Caches/...`
-  on macOS, `%LOCALAPPDATA%` on Windows) and verifies the published checksums.
+- **The merge is usually Go, not ffmpeg.** When the chosen pair is an MP4
+  video-only stream (h264, h265 or av1) plus an AAC audio-only stream, ytd
+  downloads each with `-f <id>` and remuxes them into a progressive MP4 itself.
+  Any other pair, an MKV/WebM container, or metadata/thumbnail embedding still
+  goes through yt-dlp's own ffmpeg merge. With no ffmpeg installed, ytd picks a
+  muxable pair by default and reports a clear error if you force an unsupported
+  one instead of leaving a partial file.
+- **Binaries are managed.** The first run downloads yt-dlp and deno into
+  `<cache>/ytd/bin` (`~/.cache/ytd/bin` on Linux, `~/Library/Caches/...` on
+  macOS, `%LOCALAPPDATA%` on Windows) and verifies the published checksums.
   `YTD_YTDLP=/path/to/yt-dlp` and a `yt-dlp` already on `PATH` take precedence.
+  For a portable copy, put `yt-dlp` (and `deno`, and `ffmpeg` if you want one)
+  beside the `ytd` executable: ytd also searches its own directory.
 
 ## Troubleshooting
 
@@ -126,6 +136,10 @@ streams, `Enter` applies, `Esc` cancels.
   editor flags them; `c` shows only compatible ones.
 - **`--check` says yt-dlp is missing** — run `ytd --update`, or install yt-dlp
   yourself and set `YTD_YTDLP`.
+- **`ffmpeg is not installed` on a WebM or MKV row** — the Go muxer only joins
+  MP4 h264/h265/av1 with AAC. Pick an MP4/AAC pair (the `c` filter shows
+  compatible streams), or install ffmpeg. `YTD_NATIVE_MERGE=1` forces the Go
+  muxer even when ffmpeg exists, which skips metadata and thumbnail embedding.
 
 ## Development
 
@@ -137,8 +151,9 @@ go vet ./... && gofmt -l .
 
 Layout: `internal/format` (the domain model: formats, filters, compatibility,
 selection, job), `internal/ytdlp` (the yt-dlp boundary: resolution, config,
-progress, verified downloads, analysis, download pool), `internal/ui`
-(bubbletea model, view and editor), `cmd/ytd` (flags).
+progress, verified downloads, analysis, download pool), `internal/remux` (the
+pure-Go MP4 muxer), `internal/ui` (bubbletea model, view and editor), `cmd/ytd`
+(flags).
 
 ## License
 
