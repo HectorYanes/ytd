@@ -489,6 +489,54 @@ func TestUnknownContainerFallsBackToMp4Rules(t *testing.T) {
 	}
 }
 
+func TestNativeMP4MergeSelectsOnlyMp4Pairs(t *testing.T) {
+	job := func(videoID, audioID string) *Job {
+		return &Job{VideoID: videoID, AudioID: audioID, Formats: fixtureFormats(t)}
+	}
+
+	cases := []struct {
+		name      string
+		job       *Job
+		container string
+		want      bool
+	}{
+		{"h264 plus aac", job("299", "140"), "mp4", true},
+		{"empty container lets yt-dlp pick mp4", job("299", "140"), "", true},
+		{"mov is the mp4 family", job("299", "140"), "mov", true},
+		{"av1 plus aac", job("401", "140"), "mp4", true},
+		{"mkv container", job("299", "140"), "mkv", false},
+		{"webm container", job("299", "140"), "webm", false},
+		{"webm video", job("303", "140"), "mp4", false},
+		{"opus audio", job("299", "251"), "mp4", false},
+		{"muxed row has no second stream", job("18", ""), "mp4", false},
+		{"muxed format is not a video-only stream", job("18", "140"), "mp4", false},
+		{"same format twice", job("299", "299"), "mp4", false},
+	}
+	for _, tc := range cases {
+		if got := tc.job.NativeMP4Merge(tc.container); got != tc.want {
+			t.Errorf("%s: NativeMP4Merge(%q) = %v, want %v", tc.name, tc.container, got, tc.want)
+		}
+	}
+}
+
+func TestDefaultMP4SelectionPrefersMuxablePair(t *testing.T) {
+	videoID, audioID := DefaultMP4Selection(fixtureFormats(t))
+	if videoID != "401" || audioID != "140" {
+		t.Errorf("DefaultMP4Selection = %s+%s, want 401+140 (best mp4 video and aac audio)", videoID, audioID)
+	}
+
+	// With no AAC audio the native muxer cannot join anything, so the usual
+	// default must still answer instead of leaving the row unselected.
+	noAAC := []Fmt{
+		{ID: "299", Ext: "mp4", VCodec: "avc1.64002A", Height: 1080, Kind: Video, Available: true},
+		{ID: "251", Ext: "webm", ACodec: "opus", ABR: 128, Kind: Audio, Available: true},
+	}
+	videoID, audioID = DefaultMP4Selection(noAAC)
+	if videoID != "299" || audioID != "251" {
+		t.Errorf("fallback = %s+%s, want the classic 299+251", videoID, audioID)
+	}
+}
+
 func idsOf(formats []Fmt) []string {
 	out := make([]string, 0, len(formats))
 	for _, f := range formats {

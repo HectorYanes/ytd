@@ -32,6 +32,39 @@ func DownloadCommand(prefix []string, job format.Job, outDir string) []string {
 	return append(cmd, "-P", "home:"+outDir, "--newline", job.URL)
 }
 
+// neutralPostprocessors stops yt-dlp from running its ffmpeg postprocessors.
+// A command-line flag overrides the matching option in the user's config, so a
+// machine without ffmpeg can still download a single stream cleanly.
+var neutralPostprocessors = []string{
+	"--fixup", "never",
+	"--no-embed-metadata",
+	"--no-embed-thumbnail",
+	"--no-embed-subs",
+	"--no-remux-video",
+	"--no-exec",
+}
+
+// NeutralDownloadCommand is DownloadCommand for a machine without ffmpeg. The
+// selector is honored, but merge, remux and embed are disabled; callers use it
+// only when a single stream does not need ffmpeg anyway.
+func NeutralDownloadCommand(prefix []string, job format.Job, outDir string) []string {
+	cmd := append([]string{}, prefix...)
+	if selector := job.Selector(); selector != "" {
+		cmd = append(cmd, "-f", selector)
+	}
+	cmd = append(cmd, neutralPostprocessors...)
+	return append(cmd, "-P", "home:"+outDir, "--newline", job.URL)
+}
+
+// StreamCommand downloads one explicit format id with every ffmpeg
+// postprocessor disabled, so the video and audio streams can be merged in Go.
+func StreamCommand(prefix []string, job format.Job, outDir, formatID string) []string {
+	cmd := append([]string{}, prefix...)
+	cmd = append(cmd, "-f", formatID)
+	cmd = append(cmd, neutralPostprocessors...)
+	return append(cmd, "-P", "home:"+outDir, "--newline", job.URL)
+}
+
 // DecodeInfo parses yt-dlp stdout, turning junk into a useful error instead of
 // an empty video.
 func DecodeInfo(payload, errText string, code int) (format.Info, []format.Fmt, error) {

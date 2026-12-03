@@ -48,22 +48,52 @@ type Resolution struct {
 }
 
 // Resolve picks yt-dlp in priority order: an explicit YTD_YTDLP, the user's
-// own copy on PATH, then the copy ytd manages in its cache directory.
+// own copy on PATH, the copy ytd manages in its cache directory, then a copy
+// shipped beside the executable (a portable bundle). The managed copy comes
+// before the bundled one so `ytd --update` can upgrade a bundle in place.
 func Resolve() (Resolution, error) {
-	if override := strings.TrimSpace(os.Getenv("YTD_YTDLP")); override != "" {
+	managedDir, err := ManagedBinDir()
+	if err != nil {
+		managedDir = ""
+	}
+	return resolveFrom(strings.TrimSpace(os.Getenv("YTD_YTDLP")), ExeDir(), managedDir, exec.LookPath)
+}
+
+func resolveFrom(override, exeDir, managedDir string, lookPath func(string) (string, error)) (Resolution, error) {
+	if override != "" {
 		return Resolution{Prefix: []string{override}, Origin: "YTD_YTDLP=" + override}, nil
 	}
-	if found, err := exec.LookPath("yt-dlp"); err == nil {
+	if found, err := lookPath("yt-dlp"); err == nil {
 		return Resolution{Prefix: []string{found}, Origin: "PATH (" + found + ")"}, nil
 	}
-	if dir, err := ManagedBinDir(); err == nil {
-		managed := filepath.Join(dir, YtdlpName())
+	if managedDir != "" {
+		managed := filepath.Join(managedDir, YtdlpName())
 		if info, err := os.Stat(managed); err == nil && !info.IsDir() {
 			return Resolution{Prefix: []string{managed}, Origin: "managed (" + managed + ")"}, nil
 		}
 	}
+	if exeDir != "" {
+		bundled := filepath.Join(exeDir, YtdlpName())
+		if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
+			return Resolution{Prefix: []string{bundled}, Origin: "bundle (" + bundled + ")"}, nil
+		}
+	}
 	return Resolution{}, fmt.Errorf(
 		"yt-dlp not found: install it, set YTD_YTDLP, or run `ytd --update` to fetch a managed copy")
+}
+
+// ExeDir is the directory holding the running ytd binary, following symlinks,
+// or "" when it cannot be determined. A portable bundle keeps yt-dlp and deno
+// beside it there.
+func ExeDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe)
 }
 
 // Version reports yt-dlp's version, or "unknown".
@@ -92,6 +122,15 @@ func FFmpegPath() string {
 	return found
 }
 
+// DetectFFmpeg returns the ffmpeg yt-dlp would use: PATH first, then the
+// --ffmpeg-location from the user's config. Empty means yt-dlp has none.
+func DetectFFmpeg() string {
+	if found := FFmpegPath(); found != "" {
+		return found
+	}
+	return DetectUserFFmpegLocation()
+}
+
 // JSRuntime returns a JavaScript runtime yt-dlp can use, checking the given
 // extra directories before PATH. YouTube exposes no formats without one.
 func JSRuntime(extraDirs []string) string {
@@ -112,21 +151,25 @@ func JSRuntime(extraDirs []string) string {
 	return ""
 }
 
-// managedBinDirs is the extra PATH entry the child needs so the managed deno
-// is visible when yt-dlp runs.
-func managedBinDirs() []string {
-	dir, err := ManagedBinDir()
-	if err != nil {
-		return nil
+// RuntimeDirs are the directories whose binaries ytd uses: the managed cache,
+// then the portable bundle beside the executable. Putting the managed one first
+// lets `ytd --update` take effect without editing the bundle.
+func RuntimeDirs() []string {
+	dirs := make([]string, 0, 2)
+	if dir, err := ManagedBinDir(); err == nil {
+		dirs = append(dirs, dir)
 	}
-	return []string{dir}
+	if dir := ExeDir(); dir != "" {
+		dirs = append(dirs, dir)
+	}
+	return dirs
 }
 
-// ChildEnv builds the environment for a yt-dlp child: the parent's, with the
-// managed bin directory first on PATH.
+// ChildEnv builds the environment for a yt-dlp child: the parent's, with
+// ytd's runtime directories first on PATH so the child finds yt-dlp's helpers.
 func ChildEnv(extraDirs []string) []string {
 	sep := string(os.PathListSeparator)
-	dirs := append(append([]string{}, extraDirs...), managedBinDirs()...)
+	dirs := append(append([]string{}, extraDirs...), RuntimeDirs()...)
 	env := os.Environ()
 	for index, entry := range env {
 		key, value, found := strings.Cut(entry, "=")
@@ -194,7 +237,7 @@ func Update(ctx context.Context, client *http.Client, logf func(string)) error {
 		}
 	}
 
-	if JSRuntime(nil) == "" {
+	if JSRuntime(RuntimeDirs()) == "" {
 		target, entry, err := denoAsset()
 		if err != nil {
 			return err
@@ -253,9 +296,10 @@ type Doctor struct {
 	OutDir    string
 }
 
-// OK reports whether the two hard requirements are present.
+// OK reports whether the hard requirement is present. ffmpeg is optional: the
+// native muxer merges MP4 video+audio without it.
 func (d Doctor) OK() bool {
-	return d.Ytdlp != "missing" && d.FFmpeg != ""
+	return d.Ytdlp != "missing"
 }
 
 // Lines renders the report, one line per fact.
@@ -268,7 +312,7 @@ func (d Doctor) Lines() []string {
 	}
 	ffmpeg := d.FFmpeg
 	if ffmpeg == "" {
-		ffmpeg = "MISSING — merging video+audio and embedding will fail"
+		ffmpeg = "not installed — optional; MP4 video+audio is merged in Go"
 	}
 	runtimeLine := "js runtime " + value(d.JSRuntime, "none — YouTube needs deno or node (run `ytd --update`)")
 	if d.JSRuntime != "" {
@@ -297,8 +341,8 @@ func Inspect(version, outDir string) Doctor {
 		report.Ytdlp = resolution.Origin
 		report.YtdlpVer = Version(resolution.Prefix)
 	}
-	report.FFmpeg = FFmpegPath()
-	report.JSRuntime = JSRuntime(nil)
+	report.FFmpeg = DetectFFmpeg()
+	report.JSRuntime = JSRuntime(RuntimeDirs())
 	env := EnvironMap()
 	home := HomeDir()
 	if path, ok := ConfigPath(runtime.GOOS, home, env); ok {

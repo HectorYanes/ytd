@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"ytd/internal/format"
+	"ytd/internal/remux"
 )
 
 // Proc is the part of a running yt-dlp process the pool needs. Tests provide
@@ -78,6 +79,16 @@ type Manager struct {
 	OnLine func(uid int, line string)
 	Spawn  SpawnFunc
 	Prefix []string
+	// MergeFormat is the configured merge container. Empty lets yt-dlp decide.
+	MergeFormat string
+	// FFmpegPath is the ffmpeg found on PATH; empty means the machine has none.
+	FFmpegPath string
+	// NativeMerge forces the pure-Go muxer even when ffmpeg exists. It is off
+	// unless YTD_NATIVE_MERGE is set, so existing installs keep their
+	// ffmpeg-based behavior (metadata and thumbnail embedding included).
+	NativeMerge bool
+	// Merge joins a video and an audio file; tests replace it with a fake.
+	Merge func(videoPath, audioPath, outPath string) error
 
 	mu          sync.Mutex
 	jobs        map[int]*format.Job
@@ -97,6 +108,10 @@ func NewManager(outDir string, maxConcurrent int, onUpdate func(format.Job)) *Ma
 		OutDir:        outDir,
 		MaxConcurrent: maxConcurrent,
 		OnUpdate:      onUpdate,
+		MergeFormat:   DetectUserMergeFormat(),
+		FFmpegPath:    DetectFFmpeg(),
+		NativeMerge:   os.Getenv("YTD_NATIVE_MERGE") != "",
+		Merge:         remux.MergeMP4,
 		jobs:          map[int]*format.Job{},
 		running:       map[int]context.CancelFunc{},
 		queued:        map[int]bool{},
@@ -200,12 +215,153 @@ func (m *Manager) run(uid int) {
 	m.emit(uid)
 }
 
+// download chooses how this row is fetched: the pure-Go merge when ffmpeg is
+// missing (or the user forced it) and the pair is MP4-compatible, the classic
+// yt-dlp merge otherwise.
 func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string) error {
+	mergeable := job.NativeMP4Merge(m.MergeFormat)
+	if mergeable && (m.NativeMerge || m.FFmpegPath == "") {
+		return m.hybridDownload(ctx, uid, job, prefix)
+	}
+	if job.HasSeparateStreams() && m.FFmpegPath == "" {
+		return fmt.Errorf(
+			"merging %s + %s into %s needs ffmpeg, which is not installed; pick a muxed format or install ffmpeg",
+			job.VideoID, job.AudioID, familyOrMP4(m.MergeFormat))
+	}
+
+	cmd := DownloadCommand(prefix, *job, m.OutDir)
+	if m.FFmpegPath == "" {
+		cmd = NeutralDownloadCommand(prefix, *job, m.OutDir)
+	}
+	sink := &lineSink{manager: m, uid: uid}
+	return m.execute(ctx, uid, cmd,
+		func(progress Progress) {
+			job.Percent = progress.Percent
+			job.Speed = progress.Speed
+			job.ETA = progress.ETA
+			job.Size = progress.Size
+		},
+		func(line string) {
+			if destination := destinationPath(line); destination != "" {
+				job.Path = destination
+			}
+			if merged := mergedPath(line); merged != "" {
+				job.Path = merged
+			}
+			sink.forward(line)
+		})
+}
+
+// hybridDownload fetches the video and the audio as two single-stream runs and
+// merges them in Go, reporting one weighted percent for the pair.
+func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, prefix []string) error {
+	sink := &lineSink{manager: m, uid: uid}
+	weights := mergeWeightsFor(job)
+	var videoPath, audioPath string
+	finished := false
+	defer func() {
+		if finished {
+			return
+		}
+		if videoPath != "" {
+			os.Remove(videoPath + mergeSuffix)
+		}
+		if audioPath != "" && audioPath != videoPath {
+			os.Remove(audioPath)
+		}
+		if videoPath != "" {
+			os.Remove(videoPath)
+		}
+	}()
+
+	alreadyDownloaded := false
+	err := m.execute(ctx, uid, StreamCommand(prefix, *job, m.OutDir, job.VideoID),
+		func(progress Progress) {
+			job.Percent = progress.Percent * weights.video
+			job.Speed = progress.Speed
+			job.ETA = progress.ETA
+			job.Size = progress.Size
+		},
+		func(line string) {
+			if destination := destinationPath(line); destination != "" {
+				videoPath = destination
+			}
+			if destination := alreadyDownloadedPath(line); destination != "" {
+				videoPath = destination
+				alreadyDownloaded = true
+			}
+			sink.forward(line)
+		})
+	if err != nil {
+		return err
+	}
+	if videoPath == "" {
+		return fmt.Errorf("yt-dlp did not report the video file")
+	}
+	job.Path = videoPath
+	if alreadyDownloaded {
+		// A previous run left the finished file in place; there is nothing to
+		// merge and downloading the audio again would duplicate it.
+		finished = true
+		return nil
+	}
+	m.emit(uid)
+
+	err = m.execute(ctx, uid, StreamCommand(prefix, *job, m.OutDir, job.AudioID),
+		func(progress Progress) {
+			job.Percent = weights.video*100 + progress.Percent*weights.audio
+			job.Speed = progress.Speed
+			job.ETA = progress.ETA
+			job.Size = progress.Size
+		},
+		func(line string) {
+			if destination := destinationPath(line); destination != "" {
+				audioPath = destination
+			}
+			if destination := alreadyDownloadedPath(line); destination != "" {
+				audioPath = destination
+			}
+			sink.forward(line)
+		})
+	if err != nil {
+		return err
+	}
+	if audioPath == "" {
+		return fmt.Errorf("yt-dlp did not report the audio file")
+	}
+
+	sink.forward("merging video and audio in Go")
+	job.Percent = 99
+	m.emit(uid)
+
+	merged := videoPath + mergeSuffix
+	merge := m.Merge
+	if merge == nil {
+		merge = remux.MergeMP4
+	}
+	if err := merge(videoPath, audioPath, merged); err != nil {
+		return fmt.Errorf("merge video and audio: %w", err)
+	}
+	if err := replaceFile(merged, videoPath); err != nil {
+		return err
+	}
+	if audioPath != videoPath {
+		os.Remove(audioPath)
+	}
+	job.Path = videoPath
+	job.Percent = 100
+	finished = true
+	return nil
+}
+
+// execute runs one yt-dlp process, feeding progress lines to onProgress and
+// every other non-empty line to onLine.
+func (m *Manager) execute(ctx context.Context, uid int, cmd []string,
+	onProgress func(Progress), onLine func(string)) error {
 	spawn := m.Spawn
 	if spawn == nil {
 		spawn = DefaultSpawn
 	}
-	cmd := DownloadCommand(prefix, *job, m.OutDir)
 	process, err := spawn(ctx, cmd, ChildEnv(nil))
 	if err != nil {
 		return err
@@ -213,29 +369,18 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 
 	reader := bufio.NewReaderSize(process, 64*1024)
 	lastError := ""
-	forwarded := 0
-	lastLine := ""
 	for {
 		line, readErr := reader.ReadString('\n')
 		if line != "" {
 			trimmed := strings.TrimRight(line, "\r\n")
-			if marker := strings.Index(trimmed, "Destination:"); marker >= 0 {
-				job.Path = strings.TrimSpace(trimmed[marker+len("Destination:"):])
-			}
-			if merged := mergedPath(trimmed); merged != "" {
-				job.Path = merged
-			}
 			if strings.HasPrefix(trimmed, "ERROR:") {
 				lastError = strings.TrimSpace(trimmed[len("ERROR:"):])
 			}
 			if progress := ParseProgress(trimmed); progress != nil {
-				job.Percent = progress.Percent
-				job.Speed = progress.Speed
-				job.ETA = progress.ETA
-				job.Size = progress.Size
+				onProgress(*progress)
 				m.emit(uid)
 			} else {
-				forwarded, lastLine = m.forwardLine(uid, trimmed, forwarded, lastLine)
+				onLine(trimmed)
 			}
 		}
 		if readErr != nil {
@@ -250,6 +395,73 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 		return waitErr
 	}
 	return nil
+}
+
+const mergeSuffix = ".ytd-merge"
+
+// lineSink forwards a bounded number of non-progress lines for one job.
+type lineSink struct {
+	manager   *Manager
+	uid       int
+	forwarded int
+	last      string
+}
+
+func (s *lineSink) forward(line string) {
+	s.forwarded, s.last = s.manager.forwardLine(s.uid, line, s.forwarded, s.last)
+}
+
+// mergeWeights splits the single progress bar between the two downloads by
+// expected size, falling back to 80/20 when a size is unknown.
+func mergeWeightsFor(job *format.Job) struct{ video, audio float64 } {
+	var videoSize, audioSize int64
+	if video := job.Video(); video != nil && video.Size != nil {
+		videoSize = *video.Size
+	}
+	if audio := job.Audio(); audio != nil && audio.Size != nil {
+		audioSize = *audio.Size
+	}
+	if videoSize > 0 && audioSize > 0 {
+		total := float64(videoSize + audioSize)
+		return struct{ video, audio float64 }{float64(videoSize) / total, float64(audioSize) / total}
+	}
+	return struct{ video, audio float64 }{0.8, 0.2}
+}
+
+// destinationPath extracts the file yt-dlp is writing.
+func destinationPath(line string) string {
+	const marker = "Destination:"
+	index := strings.Index(line, marker)
+	if index < 0 {
+		return ""
+	}
+	return strings.TrimSpace(line[index+len(marker):])
+}
+
+// alreadyDownloadedPath extracts the file yt-dlp skipped as complete.
+func alreadyDownloadedPath(line string) string {
+	const prefix = "[download] "
+	const suffix = " has already been downloaded"
+	if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, prefix), suffix))
+}
+
+// replaceFile puts source at target, replacing it. The rename-overwrite does
+// not work on Windows, so the target is removed first.
+func replaceFile(source, target string) error {
+	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(source, target)
+}
+
+func familyOrMP4(container string) string {
+	if family := format.ContainerFamily(container); family != "" {
+		return family
+	}
+	return "mp4"
 }
 
 // mergedPath is the file yt-dlp reports when it joins a video and an audio
