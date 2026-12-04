@@ -35,8 +35,9 @@ Branch: `feat/hybrid-remux`. Delivery: `single-pr`. Runner: `go test ./...`
 - **S7**. A portable copy works from one directory: yt-dlp (and optionally deno
   and ffmpeg) beside the ytd executable. Resolution order is `YTD_YTDLP` →
   `PATH` → managed cache → bundle, so `ytd --update` can upgrade a bundle. The
-  release artifact is that directory/archive (about 62–70 MB), not a binary
-  with the tools embedded.
+  release artifact is that directory/archive, not a binary with the tools
+  embedded. Measured on Linux: about 104 MB on disk (deno alone is 92 MB) and
+  about 47 MB as a `.tar.gz`.
 - **S8**. No regression: single-stream (muxed) downloads still let yt-dlp do
   the work, playlists keep expanding, queue persistence keeps working, and the
   existing suite stays green. When ffmpeg is absent, or the pure-Go muxer is
@@ -70,9 +71,11 @@ Branch: `feat/hybrid-remux`. Delivery: `single-pr`. Runner: `go test ./...`
   produced an 84,348,607-byte progressive MP4: ffprobe reads h264 1920x1080 plus
   aac 44100 Hz stereo, duration 213.09 s, and `ffmpeg -f null -` decodes with
   exit 0.
-- **L4** decision: no bundle embedding. The chosen option (b) is the 62–70 MB
-  portable bundle, so ytd searches its own directory for yt-dlp/deno instead of
-  growing the Go binary; no new release pipeline was invented.
+- **L4** decision: no bundle embedding. The chosen option (b) is the portable
+  bundle, so ytd searches its own directory for yt-dlp/deno instead of growing
+  the Go binary; no new release pipeline was invented. The first estimate was
+  62–70 MB; the real Linux set is about 104 MB on disk and 47 MB compressed,
+  because the current deno build is 92 MB.
 - **L5** decision: without ffmpeg the UI default is `DefaultMP4Selection`, so a
   YouTube 4K row defaults to AV1 MP4 + AAC instead of AV1 + Opus, which the Go
   muxer cannot join. An explicit incompatible choice still fails loudly.
