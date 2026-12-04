@@ -198,6 +198,34 @@ func ChildEnv(extraDirs []string) []string {
 	return env
 }
 
+// MissingTools lists what ytd installs itself and cannot find yet: yt-dlp and
+// the JavaScript runtime YouTube needs. A copy on PATH, in the managed cache or
+// beside the executable counts, so a normal start returns an empty list.
+func MissingTools() []string {
+	missing := make([]string, 0, 2)
+	if _, err := Resolve(); err != nil {
+		missing = append(missing, "yt-dlp")
+	}
+	if JSRuntime(RuntimeDirs()) == "" {
+		missing = append(missing, "deno")
+	}
+	return missing
+}
+
+// Bootstrap installs the managed tools that are missing, which is what a fresh
+// download of ytd needs before it can analyze a URL. It does nothing when they
+// are already available, so the normal start stays offline and instant.
+func Bootstrap(ctx context.Context, logf func(string)) error {
+	missing := MissingTools()
+	if len(missing) == 0 {
+		return nil
+	}
+	if logf != nil {
+		logf(fmt.Sprintf("first run: installing %s (this happens once)", strings.Join(missing, " and ")))
+	}
+	return Update(ctx, nil, logf)
+}
+
 // Update downloads a managed yt-dlp and, when no runtime is present, deno.
 // It verifies both against the hashes published with their releases.
 func Update(ctx context.Context, client *http.Client, logf func(string)) error {
@@ -226,7 +254,7 @@ func Update(ctx context.Context, client *http.Client, logf func(string)) error {
 	}
 
 	if needYtdlp {
-		logf("downloading yt-dlp into " + dir)
+		logf("downloading yt-dlp into " + dir + " (about 3 MB)")
 		release := "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
 		if err := DownloadVerified(ctx, client,
 			release+YtdlpName(), release+"SHA2-256SUMS", managedYtdlp); err != nil {
@@ -242,7 +270,7 @@ func Update(ctx context.Context, client *http.Client, logf func(string)) error {
 		if err != nil {
 			return err
 		}
-		logf("downloading deno into " + dir)
+		logf("downloading deno into " + dir + " (about 90 MB, this takes a minute)")
 		release := "https://github.com/denoland/deno/releases/latest/download/"
 		archive := "deno-" + target + ".zip"
 		dest := filepath.Join(dir, DenoName())

@@ -1,0 +1,34 @@
+name: release
+
+# A tag publishes what `make build` produces as a GitHub release, so Windows
+# users can download one .exe and double-click it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # `git describe` stamps the version, so the tag has to be present.
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: test
+        run: go test ./...
+      - name: build
+        run: make build
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/* \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

@@ -5,7 +5,8 @@ exact video and audio streams, and watch several downloads at once.
 
 It is a single Go binary. It downloads its own `yt-dlp` and `deno` into a cache
 directory, and it merges the usual MP4 video+audio pair itself, so it needs no
-`ffmpeg` for the common case. Installing from source requires Go 1.26.5+.
+`ffmpeg` for the common case. A downloaded `ytd.exe` needs no Go; building from
+source requires Go 1.26.5+.
 
 ```
 ┌ ytd — yt-dlp queue                                    out ~/Downloads
@@ -25,23 +26,41 @@ directory, and it merges the usual MP4 video+audio pair itself, so it needs no
 
 ## Install
 
+### Windows
+
+Download `ytd-windows-amd64.exe` from the
+[releases page](https://github.com/HectorYanes/ytd/releases) and double-click it.
+That single exe is the whole program: on the first run it downloads `yt-dlp` and
+`deno` (if they are not already on `PATH`) into `%LOCALAPPDATA%\ytd\bin` — about
+100 MB, checksums verified — and then opens the queue. Later runs start
+immediately.
+
+SmartScreen may warn because the binary is unsigned: `More info` → `Run anyway`.
+
+### Linux
+
+Download `ytd-linux-amd64` or `ytd-linux-arm64` from the same
+[releases page](https://github.com/HectorYanes/ytd/releases), then run it:
+
+```sh
+chmod +x ytd-linux-amd64
+./ytd-linux-amd64
+```
+
+The first run fetches `yt-dlp` and `deno` the same way Windows does.
+
+### Build from source
+
 The installers download the current source, build `ytd`, and install it. They
-require Go 1.26.5+ and an internet connection. The app downloads and updates its
-own `yt-dlp` and `deno`. `ffmpeg` is optional: ytd remuxes MP4 h264/h265/av1
-video with AAC audio on its own. Install it only for WebM/MKV pairs or for
-metadata and thumbnail embedding.
+require Go 1.26.5+ and an internet connection.
 
-### Linux and macOS
-
-Run in Bash:
+Linux and macOS:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HectorYanes/ytd/main/install.sh | bash
 ```
 
-### Windows
-
-Run in PowerShell:
+Windows (PowerShell):
 
 ```powershell
 $installer = curl.exe -fsSL https://raw.githubusercontent.com/HectorYanes/ytd/main/install.ps1
@@ -55,9 +74,6 @@ directory to the user `PATH`. On Linux and macOS, the installer puts `ytd` in
 installers can also be run from a source checkout with `./install.sh` or
 `.\install.ps1`; they build the checkout instead of downloading it.
 
-Prebuilt binaries can also be used when available on the
-[releases page](https://github.com/HectorYanes/ytd/releases).
-
 ## First run
 
 ```sh
@@ -65,7 +81,7 @@ ytd                          # empty queue
 ytd URL [URL ...]            # queue these on start
 ytd -o ~/Videos -j 2 URL     # other output dir, two parallel downloads
 ytd --check                  # environment report, no TUI
-ytd --update                 # refresh the managed yt-dlp and deno
+ytd --update                 # install the managed yt-dlp and deno when missing
 ```
 
 `--check` prints the version, the resolved yt-dlp (with its version), ffmpeg,
@@ -153,6 +169,12 @@ go vet ./... && gofmt -l .
 
 `make build` cross-compiles with `CGO_ENABLED=0` and stamps the version from
 `git describe`; `build/` is gitignored. `make clean` removes it.
+
+Pushing a `v*` tag publishes those four files as a GitHub release:
+
+```sh
+git tag v0.3.0 && git push origin v0.3.0
+```
 
 Layout: `internal/format` (the domain model: formats, filters, compatibility,
 selection, job), `internal/ytdlp` (the yt-dlp boundary: resolution, config,
