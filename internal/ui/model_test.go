@@ -774,13 +774,13 @@ func TestURLBarAcceptsSeveralURLs(t *testing.T) {
 	}
 }
 
-func TestMissingJSRuntimeIsReported(t *testing.T) {
+func TestMissingDenoRuntimeIsReported(t *testing.T) {
 	model := newModel(t, Options{})
-	// The machine running these tests may or may not have a runtime; assert that
-	// the header/notice path renders whatever was detected.
+	// The machine running these tests may or may not have deno; assert that the
+	// log renders the warning when it is missing.
 	if model.jsRuntime == "" {
-		if !strings.Contains(model.View(), "JavaScript runtime") {
-			t.Error("the view should warn about the missing runtime")
+		if !strings.Contains(model.View(), "deno runtime") {
+			t.Error("the view should warn about the missing deno runtime")
 		}
 	}
 }

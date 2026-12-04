@@ -239,19 +239,32 @@ func TestResolveUsesBundleAndLetsManagedWin(t *testing.T) {
 	}
 }
 
-func TestJSRuntimePrefersPathThenExtraDirs(t *testing.T) {
+func TestDenoRuntimePrefersPathThenExtraDirs(t *testing.T) {
 	empty := t.TempDir()
 	t.Setenv("PATH", empty)
-	if got := JSRuntime(nil); got != "" {
-		t.Errorf("JSRuntime with empty PATH = %q", got)
+	if got := DenoRuntime(nil); got != "" {
+		t.Errorf("DenoRuntime with empty PATH = %q", got)
 	}
 	extra := t.TempDir()
-	deno := filepath.Join(extra, "deno"+ExeSuffix())
+	deno := filepath.Join(extra, DenoName())
 	if err := os.WriteFile(deno, []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := JSRuntime([]string{extra}); got != deno {
-		t.Errorf("JSRuntime(extra) = %q, want %q", got, deno)
+	if got := DenoRuntime([]string{extra}); got != deno {
+		t.Errorf("DenoRuntime(extra) = %q, want %q", got, deno)
+	}
+}
+
+func TestDenoRuntimeIgnoresRuntimesYtDlpDoesNotEnable(t *testing.T) {
+	pathDir := t.TempDir()
+	for _, name := range []string{"node", "bun", "qjs"} {
+		if err := os.WriteFile(filepath.Join(pathDir, name+ExeSuffix()), []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", pathDir)
+	if got := DenoRuntime(nil); got != "" {
+		t.Errorf("DenoRuntime = %q, but yt-dlp only enables deno by default", got)
 	}
 }
 

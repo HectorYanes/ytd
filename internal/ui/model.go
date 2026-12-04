@@ -203,7 +203,7 @@ func New(options Options) *Model {
 		ffmpeg:        ytdlp.DetectFFmpeg(),
 		nativeMerge:   ytdlp.NativeMergeEnabled(),
 		ytdlpOrigin:   "",
-		jsRuntime:     ytdlp.JSRuntime(ytdlp.RuntimeDirs()),
+		jsRuntime:     ytdlp.DenoRuntime(ytdlp.RuntimeDirs()),
 		width:         100,
 		height:        32,
 		urlInput:      urlInput,
@@ -279,7 +279,7 @@ func New(options Options) *Model {
 		m.writeLog("warn", "YTD_NATIVE_MERGE is set: ytd merges MP4 video+audio in Go and skips metadata/thumbnail embedding.")
 	}
 	if m.jsRuntime == "" {
-		m.writeLog("warn", "No JavaScript runtime found: YouTube will not list formats. Install deno or node, or run ytd --update.")
+		m.writeLog("warn", "No deno runtime found: YouTube will not list formats. Run ytd --update to install it.")
 	}
 	if m.store != nil {
 		if restored.Warning != "" {

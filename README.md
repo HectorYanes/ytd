@@ -139,8 +139,10 @@ streams, `Enter` applies, `Esc` cancels.
 ## Troubleshooting
 
 - **No formats listed for a YouTube URL** — YouTube needs a JavaScript runtime
-  to expose formats at all. The app warns at startup; `ytd --update` installs
-  `deno`. Without it, even `-f 18` fails with `Requested format is not available`.
+  to expose formats at all, and yt-dlp only enables `deno` by default; a plain
+  `node` needs `--js-runtimes node` in your own config. The app warns at startup
+  when deno is missing, and `ytd --update` installs it. Without a runtime, even
+  `-f 18` fails with `Requested format is not available`.
 - **`ERROR: failed to read from keyring`** — the keyring suffix in
   `--cookies-from-browser` does not match the desktop's secret store, so the
   session cookies are never decrypted and age-gated or bot-checked videos fail
