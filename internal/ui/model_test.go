@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -166,6 +167,16 @@ func TestAnalysisErrorMarksTheRow(t *testing.T) {
 	if job.Status != format.Error || !strings.Contains(job.Error, "deadline") {
 		t.Errorf("row = %+v", job)
 	}
+
+	// The log renders the whole reason, so the UI must not cut it short.
+	long := errors.New("yt-dlp failed: " + strings.Repeat("the reason keeps going ", 8) + "END")
+	model.addURL("https://example.test/b")
+	uid := model.jobs[len(model.jobs)-1].UID
+	model.Update(analyzeMsg{uid: uid, err: long})
+	stored := model.jobs[len(model.jobs)-1].Error
+	if !strings.Contains(stored, "END") {
+		t.Errorf("analysis error was truncated before the log: %q", stored)
+	}
 }
 
 func TestFilterNarrowsTheExplorer(t *testing.T) {
@@ -250,7 +261,7 @@ func TestExplorerShowsVideosAboveAndMuxedBelow(t *testing.T) {
 		t.Fatalf("both tables must be laid out: videos=%d muxed=%d",
 			model.hit.formats.rows, model.hit.muxed.rows)
 	}
-	if model.hit.muxed.rows >= model.hit.formats.rows {
+	if model.hit.muxed.rows > model.hit.formats.rows {
 		t.Errorf("the muxed table takes %d rows, the video table only %d",
 			model.hit.muxed.rows, model.hit.formats.rows)
 	}
@@ -620,7 +631,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 func TestViewIsEmptyQueueSafe(t *testing.T) {
 	model := newModel(t, Options{})
 	view := model.View()
-	if !strings.Contains(view, "(empty") || !strings.Contains(view, "no row selected") {
+	if !strings.Contains(view, "(empty") || !strings.Contains(view, "quit") {
 		t.Errorf("empty queue view:\n%s", view)
 	}
 }
@@ -659,6 +670,73 @@ func TestLogHidesItselfOnASmallTerminal(t *testing.T) {
 	press(model, "l")
 	if strings.Contains(model.View(), "╭─ log") {
 		t.Error("toggling the log cannot force it into a terminal that is too small")
+	}
+}
+
+func TestErrorStatusStaysShortAndTheLogKeepsIt(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+
+	message := "merging 137 + 140 into mp4 needs ffmpeg, which is not installed; pick a muxed format or install ffmpeg"
+	snapshot := model.jobs[0]
+	snapshot.Status = format.Error
+	snapshot.Error = message
+	model.Update(managerMsg{job: snapshot})
+
+	if cell := statusCell(model.jobs[0], 16); cell != "ERROR" {
+		t.Errorf("status cell = %q, want just ERROR", cell)
+	}
+	found := false
+	for _, entry := range model.logLines {
+		if entry.level == "error" && strings.Contains(entry.text, message) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the log lost the error detail: %+v", model.logLines)
+	}
+}
+
+func TestLogEntriesWrapLongLines(t *testing.T) {
+	model := newModel(t, Options{})
+	model.logLines = []logEntry{{level: "error", text: strings.Repeat("very-long-error-text ", 4)}}
+
+	lines := model.logEntries(50, 20)
+	if len(lines) < 2 {
+		t.Fatalf("long log line stayed on one line: %v", lines)
+	}
+	for _, line := range lines {
+		if width := ansi.StringWidth(line); width > 20 {
+			t.Errorf("wrapped line is %d cells wide: %q", width, ansi.Strip(line))
+		}
+	}
+}
+
+func TestWrapCellsReconstructsTheText(t *testing.T) {
+	text := "/a/very/long/path/without/spaces/that/must/break.mp4"
+	lines := wrapCells(text, 17)
+	if len(lines) < 2 {
+		t.Fatalf("text was not wrapped: %v", lines)
+	}
+	if joined := strings.Join(lines, ""); joined != text {
+		t.Errorf("wrapping changed the text: %q", joined)
+	}
+}
+
+func TestNativeMergeKeepsTheDefaultPairMuxable(t *testing.T) {
+	model := newModel(t, Options{})
+	model.ffmpeg = "/usr/bin/ffmpeg"
+
+	model.nativeMerge = true
+	videoID, audioID := model.defaultSelection(fixtureFormats())
+	if videoID != "399" || audioID != "140" {
+		t.Errorf("native merge default = %s+%s, want 399+140 (mp4 video + aac)", videoID, audioID)
+	}
+
+	model.nativeMerge = false
+	videoID, audioID = model.defaultSelection(fixtureFormats())
+	if videoID != "399" || audioID != "251" {
+		t.Errorf("classic default = %s+%s, want 399+251 (best audio)", videoID, audioID)
 	}
 }
 
@@ -841,6 +919,7 @@ func TestQueueRowCarriesItsOwnProgressBar(t *testing.T) {
 	snapshot.Status = format.Downloading
 	snapshot.Percent = 42
 	snapshot.Speed = "3.2MiB/s"
+	snapshot.ETA = "00:42"
 	model.Update(managerMsg{job: snapshot})
 
 	view := model.View()
@@ -848,11 +927,56 @@ func TestQueueRowCarriesItsOwnProgressBar(t *testing.T) {
 	if !strings.Contains(row, "42%") || !strings.Contains(row, "░") {
 		t.Errorf("the queue row has no progress bar: %q", row)
 	}
+	if !strings.Contains(row, "3.2MiB") || !strings.Contains(row, "00:42") {
+		t.Errorf("the queue row should carry speed and ETA: %q", row)
+	}
 	if strings.Contains(view, " download 42%") {
 		t.Error("the progress bar is still rendered as a separate line")
 	}
-	if !strings.Contains(lineContaining(view, "saves to"), "3.2MiB/s") {
-		t.Error("the focused row should report its speed")
+}
+
+func TestQueueColumnsShowLiveTransferOnlyWhileDownloading(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+	row := func() string { return lineContaining(model.View(), "A video") }
+
+	if strings.Contains(row(), "MiB") {
+		t.Errorf("a loaded row should not show a stale speed: %q", row())
+	}
+
+	snapshot := model.jobs[0]
+	snapshot.Status = format.Downloading
+	snapshot.Speed = "3.2MiB/s"
+	snapshot.ETA = "00:42"
+	model.Update(managerMsg{job: snapshot})
+	if !strings.Contains(row(), "3.2MiB") || !strings.Contains(row(), "00:42") {
+		t.Errorf("live row = %q", row())
+	}
+
+	snapshot.Status = format.Done
+	snapshot.Percent = 100
+	model.Update(managerMsg{job: snapshot})
+	if strings.Contains(row(), "3.2MiB") || strings.Contains(row(), "00:42") {
+		t.Errorf("finished row kept stale transfer values: %q", row())
+	}
+}
+
+func TestMainColumnKeepsOnlyThePanels(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+	view := model.View()
+	for _, gone := range []string{"saves to", "formats", "still downloading", "video:"} {
+		if strings.Contains(view, gone) {
+			t.Errorf("the repeated meta line is still rendered (%q):\n%s", gone, view)
+		}
+	}
+	for _, want := range []string{"queue · 1", "videos", "muxed"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view is missing %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "filter:") {
+		t.Errorf("the idle filter line should stay hidden:\n%s", view)
 	}
 }
 

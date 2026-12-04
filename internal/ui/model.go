@@ -42,8 +42,6 @@ var (
 	warnStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	okStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	accentStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
-	audioStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	slotStyle     = lipgloss.NewStyle().Background(lipgloss.Color("234")).Padding(0, 1)
 	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("4"))
 	progressStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
 )
@@ -112,6 +110,7 @@ type Model struct {
 	mergeFormat   string
 	maxConcurrent int
 	ffmpeg        string
+	nativeMerge   bool
 	ytdlpOrigin   string
 	jsRuntime     string
 
@@ -201,9 +200,10 @@ func New(options Options) *Model {
 		outdir:        options.OutDir,
 		mergeFormat:   mergeFormat,
 		maxConcurrent: options.MaxConcurrent,
-		ffmpeg:        ytdlp.FFmpegPath(),
+		ffmpeg:        ytdlp.DetectFFmpeg(),
+		nativeMerge:   ytdlp.NativeMergeEnabled(),
 		ytdlpOrigin:   "",
-		jsRuntime:     ytdlp.JSRuntime(nil),
+		jsRuntime:     ytdlp.JSRuntime(ytdlp.RuntimeDirs()),
 		width:         100,
 		height:        32,
 		urlInput:      urlInput,
@@ -254,6 +254,8 @@ func New(options Options) *Model {
 	if resolution, err := ytdlp.Resolve(); err == nil {
 		m.manager.Prefix = resolution.Prefix
 	}
+	m.manager.MergeFormat = m.mergeFormat
+	m.manager.FFmpegPath = m.ffmpeg
 	if options.Spawn != nil {
 		m.manager.Spawn = options.Spawn
 	}
@@ -271,7 +273,10 @@ func New(options Options) *Model {
 	if m.ffmpeg != "" {
 		m.writeLog("dim", fmt.Sprintf("ffmpeg: %s", m.ffmpeg))
 	} else {
-		m.writeLog("warn", "ffmpeg is not installed: merging separate video+audio streams and embedding metadata/thumbnails will fail.")
+		m.writeLog("warn", "ffmpeg not found: ytd merges MP4 video+audio itself. WebM/MKV streams and metadata/thumbnail embedding still need ffmpeg.")
+	}
+	if m.nativeMerge {
+		m.writeLog("warn", "YTD_NATIVE_MERGE is set: ytd merges MP4 video+audio in Go and skips metadata/thumbnail embedding.")
 	}
 	if m.jsRuntime == "" {
 		m.writeLog("warn", "No JavaScript runtime found: YouTube will not list formats. Install deno or node, or run ytd --update.")
@@ -491,7 +496,8 @@ func (m *Model) applyAnalysis(msg analyzeMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		job.Status = format.Error
-		job.Error = truncate(msg.err.Error(), 110)
+		// The log wraps this in full; only the status cell is short.
+		job.Error = truncate(msg.err.Error(), 2000)
 		m.writeLog("error", fmt.Sprintf("could not analyze %s: %s", job.URL, job.Error))
 		m.notify("Could not analyze: " + job.Error)
 		m.refreshDerived()
@@ -528,7 +534,7 @@ func (m *Model) absorb(job *format.Job, result ytdlp.AnalyzeResult) []tea.Cmd {
 	job.Duration = result.Info.Duration
 	job.Formats = result.Formats
 	if job.VideoID == "" && job.AudioID == "" {
-		job.VideoID, job.AudioID = format.DefaultSelection(job.Formats, "")
+		job.VideoID, job.AudioID = m.defaultSelection(job.Formats)
 	}
 	m.markDirty()
 	return nil
@@ -905,7 +911,7 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 		}
 	case "r":
 		if job := m.focusedJob(); job != nil {
-			job.VideoID, job.AudioID = format.DefaultSelection(job.Formats, "")
+			job.VideoID, job.AudioID = m.defaultSelection(job.Formats)
 			m.markDirty()
 			m.backToVideos()
 		}
@@ -1036,6 +1042,7 @@ func (m *Model) download() tea.Cmd {
 		m.notify("Already downloading.")
 		return nil
 	}
+	m.ensureSelection(job)
 	if m.manager.Submit(*job) > 0 {
 		m.showLog = true
 		m.writeLog("dim", "queued "+job.Label(50))
@@ -1048,6 +1055,7 @@ func (m *Model) startAll() tea.Cmd {
 	for _, job := range m.jobs {
 		switch job.Status {
 		case format.Loaded, format.Error, format.Cancelled:
+			m.ensureSelection(&job)
 			pending = append(pending, job)
 		}
 	}
@@ -1059,6 +1067,24 @@ func (m *Model) startAll() tea.Cmd {
 	m.showLog = true
 	m.writeLog("dim", fmt.Sprintf("queued %d job(s), concurrency %d", added, m.maxConcurrent))
 	return nil
+}
+
+// ensureSelection materializes the default video+audio choice for a row that
+// has formats but no explicit pick, so the download path is deterministic.
+func (m *Model) ensureSelection(job *format.Job) {
+	if job.Analyzed() && job.VideoID == "" && job.AudioID == "" {
+		job.VideoID, job.AudioID = m.defaultSelection(job.Formats)
+	}
+}
+
+// defaultSelection picks the usual best pair, but when ffmpeg is missing or the
+// pure-Go muxer is forced it stays inside the MP4/AAC pairs that muxer can join,
+// so the row does not default to an AV1+Opus pair it cannot merge.
+func (m *Model) defaultSelection(formats []format.Fmt) (string, string) {
+	if m.ffmpeg == "" || m.nativeMerge {
+		return format.DefaultMP4Selection(formats)
+	}
+	return format.DefaultSelection(formats, "")
 }
 
 func (m *Model) cancelJob() tea.Cmd {

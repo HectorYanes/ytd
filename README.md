@@ -4,34 +4,32 @@ A queue TUI for [yt-dlp](https://github.com/yt-dlp/yt-dlp): paste URLs, pick the
 exact video and audio streams, and watch several downloads at once.
 
 It is a single Go binary. It downloads its own `yt-dlp` and `deno` into a cache
-directory; a prebuilt binary needs only `ffmpeg`. Installing from source also
-requires Go 1.26.5+.
+directory, and it merges the usual MP4 video+audio pair itself, so it needs no
+`ffmpeg` for the common case. Installing from source requires Go 1.26.5+.
 
 ```
 ┌ ytd — yt-dlp queue                                    out ~/Downloads
 │ › paste a URL (or several, space separated) and press Enter
-│ #  título                  calidad       audio        estado        tamaño
-│ 1  Big Buck Bunny 60fps    1080p60 · av1 opus 160k    descargando (42%)  4.1M
+│ #  título               calidad       audio     estado        vel.   eta    tamaño
+│ 1  Big Buck Bunny 60fps 1080p60 · av1 opus 160k ███░░░ 42%   3.2MiB 00:42  4.1M
 │
-│ 2160p60 · av1 · video-only
-│ 1080p60 · av1 · video-only
-│ 1080p   · h264 · video-only
-│ audio   · opus · audio-only
+│ videos · 3
+│ sel res      vcodec fps  br    size
+│ V   399      1080p60  av1  60   3.0M  —
+│     137      1080p    h264 30   4.4M  —
 │
-│ / filter…                              kind:all ext:mp4 sized:false hls:true
-│ sel id    kind   res      vcodec acodec hdr fps br     size    ext  src note
-│ V   399   video  1080p60  av1    —      —   60  3.0M   —       mp4  —   —
-│ A   251   audio  audio    —      opus   —   —   160k   —       webm —   —
-│
-│ Big Buck Bunny · calidad: 1080p60 · av1 · audio: opus 160k · -f 399+251
+│ muxed · 1
+│ sel res      vcodec acodec fps  br    size
+│     18       360p     h264   aac  30   700k  —
 ```
 
 ## Install
 
 The installers download the current source, build `ytd`, and install it. They
 require Go 1.26.5+ and an internet connection. The app downloads and updates its
-own `yt-dlp` and `deno`; `ffmpeg` must be installed separately and available on
-`PATH` for merging separate video and audio streams.
+own `yt-dlp` and `deno`. `ffmpeg` is optional: ytd remuxes MP4 h264/h265/av1
+video with AAC audio on its own. Install it only for WebM/MKV pairs or for
+metadata and thumbnail embedding.
 
 ### Linux and macOS
 
@@ -72,7 +70,7 @@ ytd --update                 # refresh the managed yt-dlp and deno
 
 `--check` prints the version, the resolved yt-dlp (with its version), ffmpeg,
 the JavaScript runtime, the yt-dlp config it found, the merge container and the
-output directory. It exits non-zero when yt-dlp or ffmpeg is missing.
+output directory. It exits non-zero when yt-dlp is missing; ffmpeg is optional.
 
 ## Keys
 
@@ -108,37 +106,59 @@ streams, `Enter` applies, `Esc` cancels.
   config and drives the compatibility matrix: `mp4` accepts h264/h265/av1 with
   aac/mp3/ac3/eac3/alac, `webm` takes vp8/vp9/av1 with opus/vorbis, and `mkv`
   takes anything.
-- **Streams are fetched separately.** The first run downloads yt-dlp and deno
-  into `<cache>/ytd/bin` (`~/.cache/ytd/bin` on Linux, `~/Library/Caches/...`
-  on macOS, `%LOCALAPPDATA%` on Windows) and verifies the published checksums.
+- **The merge is usually Go, not ffmpeg.** When the chosen pair is an MP4
+  video-only stream (h264, h265 or av1) plus an AAC audio-only stream, ytd
+  downloads each with `-f <id>` and remuxes them into a progressive MP4 itself.
+  Any other pair, an MKV/WebM container, or metadata/thumbnail embedding still
+  goes through yt-dlp's own ffmpeg merge. With no ffmpeg installed, or with
+  `YTD_NATIVE_MERGE=1`, ytd picks a muxable pair by default and reports a clear
+  error if you force an unsupported one instead of leaving a partial file.
+- **Binaries are managed.** The first run downloads yt-dlp and deno into
+  `<cache>/ytd/bin` (`~/.cache/ytd/bin` on Linux, `~/Library/Caches/...` on
+  macOS, `%LOCALAPPDATA%` on Windows) and verifies the published checksums.
   `YTD_YTDLP=/path/to/yt-dlp` and a `yt-dlp` already on `PATH` take precedence.
+  For a portable copy, put `yt-dlp` (and `deno`, and `ffmpeg` if you want one)
+  beside the `ytd` executable: ytd also searches its own directory.
 
 ## Troubleshooting
 
 - **No formats listed for a YouTube URL** — YouTube needs a JavaScript runtime
   to expose formats at all. The app warns at startup; `ytd --update` installs
   `deno`. Without it, even `-f 18` fails with `Requested format is not available`.
-- **`ERROR: failed to read from keyring`** — yt-dlp's cookie backend could not
-  reach the secret store. Downloads usually still work; unlock the keyring or
-  drop `--cookies-from-browser` from the config if it keeps failing.
+- **`ERROR: failed to read from keyring`** — the keyring suffix in
+  `--cookies-from-browser` does not match the desktop's secret store, so the
+  session cookies are never decrypted and age-gated or bot-checked videos fail
+  as if you were logged out. On KDE, Brave encrypts with KWallet, so
+  `brave+gnomekeyring` fails and `brave+kwallet` (or just `brave`, which
+  auto-detects) works. Do not drop `--cookies-from-browser`: without cookies
+  those videos cannot be analyzed at all.
 - **A merge falls back to re-encoding** — one of the two streams is not
   compatible with `--merge-output-format`. The explorer marks those rows and the
   editor flags them; `c` shows only compatible ones.
 - **`--check` says yt-dlp is missing** — run `ytd --update`, or install yt-dlp
   yourself and set `YTD_YTDLP`.
+- **`ffmpeg is not installed` on a WebM or MKV row** — the Go muxer only joins
+  MP4 h264/h265/av1 with AAC. Pick an MP4/AAC pair (the `c` filter shows
+  compatible streams), or install ffmpeg. `YTD_NATIVE_MERGE=1` forces the Go
+  muxer even when ffmpeg exists, which skips metadata and thumbnail embedding.
 
 ## Development
 
 ```sh
-go test ./...            # unit and program tests, no network
+make build               # build/ytd-linux-{amd64,arm64} and the Windows .exe
+make test                # unit and program tests, no network
 YTD_E2E=1 go test ./...  # adds the real YouTube probes
 go vet ./... && gofmt -l .
 ```
 
+`make build` cross-compiles with `CGO_ENABLED=0` and stamps the version from
+`git describe`; `build/` is gitignored. `make clean` removes it.
+
 Layout: `internal/format` (the domain model: formats, filters, compatibility,
 selection, job), `internal/ytdlp` (the yt-dlp boundary: resolution, config,
-progress, verified downloads, analysis, download pool), `internal/ui`
-(bubbletea model, view and editor), `cmd/ytd` (flags).
+progress, verified downloads, analysis, download pool), `internal/remux` (the
+pure-Go MP4 muxer), `internal/ui` (bubbletea model, view and editor), `cmd/ytd`
+(flags).
 
 ## License
 

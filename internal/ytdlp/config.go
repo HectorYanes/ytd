@@ -77,6 +77,37 @@ func DetectMergeFormat(goos, home string, environ map[string]string) string {
 	return ParseMergeFormat(string(data))
 }
 
+// ParseFFmpegLocation reads --ffmpeg-location from a config. It may point at a
+// directory or at the binary itself, and it lets a machine without ffmpeg on
+// PATH still have one that yt-dlp knows about.
+func ParseFFmpegLocation(text string) string {
+	match := ffmpegLocationPattern.FindStringSubmatch(text)
+	if match == nil {
+		return ""
+	}
+	if match[1] != "" {
+		return match[1]
+	}
+	return match[2]
+}
+
+var ffmpegLocationPattern = regexp.MustCompile(
+	`(?m)^\s*--ffmpeg-location[=\s]+(?:"([^"]+)"|(\S+))`)
+
+// DetectFFmpegLocation is a best-effort read of --ffmpeg-location from the
+// user's own yt-dlp config.
+func DetectFFmpegLocation(goos, home string, environ map[string]string) string {
+	path, ok := ConfigPath(goos, home, environ)
+	if !ok {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return ParseFFmpegLocation(string(data))
+}
+
 // EnvironMap turns os.Environ into a map, for the functions above.
 func EnvironMap() map[string]string {
 	out := map[string]string{}
@@ -101,4 +132,9 @@ func HomeDir() string {
 // DetectUserMergeFormat reads the merge container from this machine's config.
 func DetectUserMergeFormat() string {
 	return DetectMergeFormat(runtime.GOOS, HomeDir(), EnvironMap())
+}
+
+// DetectUserFFmpegLocation reads --ffmpeg-location from this machine's config.
+func DetectUserFFmpegLocation() string {
+	return DetectFFmpegLocation(runtime.GOOS, HomeDir(), EnvironMap())
 }

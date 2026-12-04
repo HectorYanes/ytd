@@ -605,16 +605,14 @@ const (
 	Cancelled   Status = "cancelado"
 )
 
-// StatusLabel renders the estado cell.
-func StatusLabel(status Status, percent float64, errText string) string {
+// StatusLabel renders the estado cell. The error detail goes to the log, which
+// wraps it; the narrow status column only has room for the label.
+func StatusLabel(status Status, percent float64) string {
 	switch status {
 	case Downloading:
 		return fmt.Sprintf("descargando (%.0f%%)", percent)
 	case Error:
-		if errText != "" {
-			return "error: " + errText
-		}
-		return "error"
+		return "ERROR"
 	}
 	return string(status)
 }
@@ -799,6 +797,77 @@ func (j *Job) Audio() *Fmt { return j.Find(j.AudioID) }
 
 // Selector is the explicit `-f` value; empty means "let the config decide".
 func (j *Job) Selector() string { return BuildFormatSelector(j.VideoID, j.AudioID) }
+
+// HasSeparateStreams reports whether the row pairs a video-only and an
+// audio-only stream, the shape the native muxer can merge.
+func (j *Job) HasSeparateStreams() bool { return j.VideoID != "" && j.AudioID != "" }
+
+// NativeMP4Merge reports whether the chosen pair can be merged into a
+// progressive MP4 by the pure-Go muxer with no re-encode. container is the
+// user's merge container; empty leaves the choice to yt-dlp, which selects mp4
+// for these streams.
+func (j *Job) NativeMP4Merge(container string) bool {
+	if !j.HasSeparateStreams() {
+		return false
+	}
+	if family := ContainerFamily(container); family != "" && family != "mp4" {
+		return false
+	}
+	video, audio := j.Video(), j.Audio()
+	if video == nil || audio == nil || j.VideoID == j.AudioID {
+		return false
+	}
+	return MuxableMP4Video(*video) && MuxableMP4Audio(*audio)
+}
+
+// MuxableMP4Video reports whether a stream is a video-only MP4 the native
+// muxer can copy without re-encoding.
+func MuxableMP4Video(f Fmt) bool {
+	if f.Kind != Video || f.Ext != "mp4" || f.ACodecName() != "" {
+		return false
+	}
+	switch f.VCodecName() {
+	case "h264", "h265", "av1":
+		return true
+	}
+	return false
+}
+
+// MuxableMP4Audio reports whether a stream is an AAC audio-only file the
+// native muxer can copy into an MP4.
+func MuxableMP4Audio(f Fmt) bool {
+	return f.Kind == Audio && (f.Ext == "mp4" || f.Ext == "m4a") &&
+		f.VCodecName() == "" && f.ACodecName() == "aac"
+}
+
+// DefaultMP4Selection picks the best pair the native muxer can join, so a
+// machine without ffmpeg still gets the best quality it can merge. It falls
+// back to DefaultSelection when the video has no mp4/aac pair.
+func DefaultMP4Selection(fmts []Fmt) (string, string) {
+	var videos, audios []Fmt
+	for _, f := range fmts {
+		if !f.Available || f.IsHLS() {
+			continue
+		}
+		if MuxableMP4Video(f) {
+			videos = append(videos, f)
+		}
+		if MuxableMP4Audio(f) {
+			audios = append(audios, f)
+		}
+	}
+	if len(videos) == 0 || len(audios) == 0 {
+		return DefaultSelection(fmts, "")
+	}
+	video := bestByQuality(videos)
+	audio := audios[0]
+	for _, candidate := range audios[1:] {
+		if betterAudio(candidate, audio) {
+			audio = candidate
+		}
+	}
+	return video.ID, audio.ID
+}
 
 // Label is the title column; a positive limit truncates to that many runes and
 // zero keeps the whole title.

@@ -59,7 +59,6 @@ func (m *Model) View() string {
 	}
 	H, W := m.height, m.width
 
-	job := m.focusedJob()
 	sideLog := m.showLog && m.logFits()
 	logWidth := 0
 	if sideLog {
@@ -70,8 +69,7 @@ func (m *Model) View() string {
 	// Header (1) + URL box (3) + footer (1) are fixed chrome.
 	bodyH := max(4, H-5)
 
-	reportLines := m.reportLineBudget(job)
-	slots := true
+	filterVisible := m.filterVisible()
 
 	// The progressive table stacks under the video table only when both have
 	// rows; the extra borders and header come out of the formats area so the
@@ -82,22 +80,18 @@ func (m *Model) View() string {
 		extraBox = 3
 	}
 
-	// Rows spent on chrome inside the main column: meta, filter, both boxes'
-	// borders and column headers, plus the optional slots line.
+	// Rows spent on chrome inside the main column: both boxes' borders and
+	// column headers, plus the filter line when it is visible.
 	chrome := func() int {
-		count := 8 + extraBox // meta + filter + queue box (3) + formats box (3)
-		if slots {
+		count := 6 + extraBox // queue box (3) + formats box (3)
+		if filterVisible {
 			count++
 		}
-		return count + reportLines
+		return count
 	}
 	dataRows := bodyH - chrome()
-	if dataRows < 2 && reportLines > 0 {
-		reportLines = 0
-		dataRows = bodyH - chrome()
-	}
-	if dataRows < 2 && slots {
-		slots = false
+	if dataRows < 2 && filterVisible {
+		filterVisible = false
 		dataRows = bodyH - chrome()
 	}
 	dataRows = max(2, dataRows)
@@ -133,12 +127,12 @@ func (m *Model) View() string {
 	main = append(main, boxLines(m.panelTitle("queue", len(m.jobs)), queueBody, m.contentWidth(), m.area == areaQueue)...)
 	m.hit.queue = panelHit{top: bodyTop + queueTop + 2, rows: queueWindow.rows, start: queueWindow.start}
 
-	main = append(main, m.metaView())
-	if reportLines > 0 {
-		main = append(main, m.reportLines(reportLines)...)
+	if filterVisible {
+		m.hit.filter = bodyTop + len(main)
+		main = append(main, m.filterView())
+	} else {
+		m.hit.filter = -1
 	}
-	m.hit.filter = bodyTop + len(main)
-	main = append(main, m.filterView())
 
 	if m.showsTop() {
 		formatBody, formatWindow := m.formatsPanel(formatRows)
@@ -157,9 +151,6 @@ func (m *Model) View() string {
 		m.hit.muxed = panelHit{}
 	}
 
-	if slots {
-		main = append(main, m.slotsView())
-	}
 	for len(main) < bodyH {
 		main = append(main, "")
 	}
@@ -183,24 +174,6 @@ func (m *Model) View() string {
 		lines = lines[:H]
 	}
 	return strings.Join(lines, "\n")
-}
-
-// reportLineBudget decides how many availability lines fit on this height.
-func (m *Model) reportLineBudget(job *format.Job) int {
-	if job == nil || !job.Analyzed() {
-		return 0
-	}
-	total := len(format.AvailabilityReport(job.Formats, m.mergeFormat))
-	if m.height < 24 {
-		return 0
-	}
-	if m.height < 30 {
-		return min(total, 1)
-	}
-	if m.height < 38 {
-		return min(total, 2)
-	}
-	return min(total, 4)
 }
 
 // ---------------------------------------------------------------------------
@@ -301,21 +274,38 @@ type queueColumn struct {
 }
 
 // queueColumns picks the columns that fit the main column, giving the leftover
-// room to the title.
+// room to the title. Speed and remaining time stay visible as soon as the panel
+// has room because they are the two values that change during a download.
 func queueColumns(width int) []queueColumn {
 	index := queueColumn{"index", "#", 3}
 	title := queueColumn{"title", "título", 0}
 	quality := queueColumn{"quality", "calidad", 13}
-	audio := queueColumn{"audio", "audio", 13}
-	status := queueColumn{"status", "estado", 15}
-	size := queueColumn{"size", "tamaño", 9}
+	audio := queueColumn{"audio", "audio", 11}
+	status := queueColumn{"status", "estado", 13}
+	speed := queueColumn{"speed", "velocidad", 9}
+	eta := queueColumn{"eta", "restante", 8}
+	size := queueColumn{"size", "tamaño", 8}
 
-	cols := []queueColumn{index, title, quality, audio, status, size}
+	var cols []queueColumn
 	switch {
 	case width < 62:
 		cols = []queueColumn{index, title, status, size}
-	case width < 80:
-		quality.width, audio.width = 11, 11
+	case width < 78:
+		quality.width = 9
+		status.width = 11
+		speed = queueColumn{"speed", "vel.", 8}
+		eta = queueColumn{"eta", "eta", 6}
+		size.width = 7
+		cols = []queueColumn{index, title, quality, status, speed, eta, size}
+	case width < 96:
+		// Short headers buy the quality cell its full "1080p60 · av1" text.
+		audio.width = 9
+		speed = queueColumn{"speed", "vel.", 8}
+		eta = queueColumn{"eta", "eta", 6}
+		size.width = 7
+		cols = []queueColumn{index, title, quality, audio, status, speed, eta, size}
+	default:
+		cols = []queueColumn{index, title, quality, audio, status, speed, eta, size}
 	}
 	fixed := len(cols) - 1
 	for _, column := range cols {
@@ -387,6 +377,10 @@ func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused 
 			cells[position] = job.AudioLabel()
 		case "status":
 			cells[position] = statusCell(job, column.width)
+		case "speed":
+			cells[position] = transferCell(job, speedText(job))
+		case "eta":
+			cells[position] = transferCell(job, job.ETA)
 		case "size":
 			cells[position] = job.SizeLabel()
 		}
@@ -413,11 +407,25 @@ func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused 
 	return truncateANSI(strings.Join(parts, " "), m.panelInner())
 }
 
+// speedText keeps the number and unit; the column title already says velocidad.
+func speedText(job format.Job) string {
+	return strings.TrimSuffix(job.Speed, "/s")
+}
+
+// transferCell only shows live values while the row downloads. Finished rows
+// keep the last speed and ETA in the job, and repeating them would be wrong.
+func transferCell(job format.Job, value string) string {
+	if job.Status != format.Downloading || value == "" {
+		return "—"
+	}
+	return value
+}
+
 // statusCell is the estado column: a progress bar while the row downloads and
 // the plain status label otherwise.
 func statusCell(job format.Job, width int) string {
 	if job.Status != format.Downloading {
-		return format.StatusLabel(job.Status, job.Percent, job.Error)
+		return format.StatusLabel(job.Status, job.Percent)
 	}
 	whole := clamp(int(job.Percent+0.5), 0, 100)
 	barWidth := max(4, width-6)
@@ -434,64 +442,14 @@ func statusCell(job format.Job, width int) string {
 }
 
 // ---------------------------------------------------------------------------
-// meta, report, filter
+// filter
 // ---------------------------------------------------------------------------
 
-func (m *Model) metaView() string {
-	job := m.focusedJob()
-	if job == nil {
-		return dimStyle.Render(" no video loaded")
-	}
-	width := m.contentWidth()
-	title := titleStyle.Render(job.Label(max(20, width/2)))
-	if !job.Analyzed() {
-		return " " + title
-	}
-	bits := []string{title}
-	if job.Uploader != "" {
-		bits = append(bits, job.Uploader)
-	}
-	if job.Duration > 0 {
-		bits = append(bits, format.HumanDuration(job.Duration))
-	}
-	bits = append(bits, fmt.Sprintf("%d formats", len(job.Formats)))
-	if job.Status == format.Downloading {
-		bits = append(bits, fmt.Sprintf("%.0f%%", job.Percent))
-		if job.Speed != "" {
-			bits = append(bits, job.Speed)
-		}
-		if job.ETA != "" {
-			bits = append(bits, "eta "+job.ETA)
-		}
-	}
-	bits = append(bits, "saves to "+m.outdir)
-	return truncateANSI(" "+strings.Join(bits, dimStyle.Render("  ·  ")), width)
-}
-
-func (m *Model) reportLines(limit int) []string {
-	job := m.focusedJob()
-	if job == nil {
-		return nil
-	}
-	report := format.AvailabilityReport(job.Formats, m.mergeFormat)
-	lines := make([]string, 0, min(len(report), limit))
-	for _, line := range report {
-		if len(lines) >= limit {
-			break
-		}
-		width := m.contentWidth()
-		text := truncateANSI("  "+line.Text, width)
-		switch line.Kind {
-		case format.LineWarning:
-			text = warnStyle.Render(text)
-		case format.LineAudio:
-			text = audioStyle.Render(text)
-		case format.LineInfo:
-			text = dimStyle.Render(text)
-		}
-		lines = append(lines, text)
-	}
-	return lines
+// filterVisible keeps the main column to queue, video+audio and muxed unless
+// the user is filtering or has a filter applied; then the query line needs to
+// be on screen so typing and the active query stay visible.
+func (m *Model) filterVisible() bool {
+	return m.area == areaFilter || strings.TrimSpace(m.filterInput.Value()) != ""
 }
 
 func (m *Model) filterView() string {
@@ -747,58 +705,90 @@ func fpsLabel(candidate format.Fmt) string {
 }
 
 // ---------------------------------------------------------------------------
-// slots, log and footer
+// log and footer
 // ---------------------------------------------------------------------------
-
-func (m *Model) slotsView() string {
-	job := m.focusedJob()
-	if job == nil {
-		return slotStyle.Render(truncate("no row selected", max(10, m.contentWidth()-2)))
-	}
-	describe := func(candidate *format.Fmt) string {
-		if candidate == nil {
-			return "—"
-		}
-		codec := firstNonEmpty(candidate.VCodecName(), candidate.ACodecName(), "?")
-		return fmt.Sprintf("%s (%s, %s, %s)", candidate.ID, codec, candidate.Resolution(), format.HumanSize(candidate.Size))
-	}
-	selector := job.Selector()
-	if selector == "" {
-		selector = "auto (best)"
-	}
-	text := fmt.Sprintf(" video: %s    audio: %s    -f %s",
-		describe(job.Video()), describe(job.Audio()), selector)
-	if video := job.Video(); video != nil && video.Kind == format.Video && job.AudioID == "" {
-		text += "  ⚠ no audio: file will be silent"
-	}
-	return slotStyle.Render(truncate(text, max(10, m.contentWidth()-2)))
-}
 
 // logEntries renders the last limit log lines at the given width.
 func (m *Model) logEntries(limit, width int) []string {
 	if limit <= 0 {
 		return nil
 	}
-	entries := m.logLines
-	if len(entries) > limit {
-		entries = entries[len(entries)-limit:]
-	}
-	out := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		text := truncate(entry.text, max(8, width))
-		switch entry.level {
-		case "warn":
-			text = warnStyle.Render(text)
-		case "error":
-			text = errorStyle.Render(text)
-		case "ok":
-			text = okStyle.Render(text)
-		default:
-			text = dimStyle.Render(text)
+	width = max(8, width)
+	out := make([]string, 0, limit)
+	for _, entry := range m.logLines {
+		for _, line := range wrapCells(entry.text, width) {
+			out = append(out, styleLogLine(entry.level, line))
 		}
-		out = append(out, text)
+	}
+	if len(out) > limit {
+		out = out[len(out)-limit:]
 	}
 	return out
+}
+
+func styleLogLine(level, text string) string {
+	switch level {
+	case "warn":
+		return warnStyle.Render(text)
+	case "error":
+		return errorStyle.Render(text)
+	case "ok":
+		return okStyle.Render(text)
+	default:
+		return dimStyle.Render(text)
+	}
+}
+
+// wrapCells breaks text into lines of at most width display cells. It breaks
+// at the last space when one fits, and hard-breaks long unspaced runs such as
+// paths and URLs so no content is lost.
+func wrapCells(text string, width int) []string {
+	if width < 1 {
+		return []string{text}
+	}
+	var lines []string
+	var line []rune
+	cells := 0
+	flush := func() {
+		lines = append(lines, string(line))
+		line = nil
+		cells = 0
+	}
+	for _, r := range text {
+		runeWidth := ansi.StringWidth(string(r))
+		if cells+runeWidth > width && len(line) > 0 {
+			if space := lastSpaceIndex(line); space > 0 {
+				lines = append(lines, string(line[:space]))
+				line = append([]rune{}, line[space+1:]...)
+				cells = cellsOf(line)
+				if cells+runeWidth > width {
+					flush()
+				}
+			} else {
+				flush()
+			}
+		}
+		line = append(line, r)
+		cells += runeWidth
+	}
+	return append(lines, string(line))
+}
+
+func lastSpaceIndex(line []rune) int {
+	for index := len(line) - 1; index > 0; index-- {
+		if line[index] == ' ' {
+			return index
+		}
+	}
+	return -1
+}
+
+func cellsOf(line []rune) int {
+	total := 0
+	for _, r := range line {
+		total += ansi.StringWidth(string(r))
+	}
+	return total
 }
 
 func (m *Model) footerView() string {
