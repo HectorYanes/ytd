@@ -42,8 +42,6 @@ var (
 	warnStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	okStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	accentStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
-	audioStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	slotStyle     = lipgloss.NewStyle().Background(lipgloss.Color("234")).Padding(0, 1)
 	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("4"))
 	progressStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
 )

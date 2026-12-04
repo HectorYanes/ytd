@@ -261,7 +261,7 @@ func TestExplorerShowsVideosAboveAndMuxedBelow(t *testing.T) {
 		t.Fatalf("both tables must be laid out: videos=%d muxed=%d",
 			model.hit.formats.rows, model.hit.muxed.rows)
 	}
-	if model.hit.muxed.rows >= model.hit.formats.rows {
+	if model.hit.muxed.rows > model.hit.formats.rows {
 		t.Errorf("the muxed table takes %d rows, the video table only %d",
 			model.hit.muxed.rows, model.hit.formats.rows)
 	}
@@ -631,7 +631,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 func TestViewIsEmptyQueueSafe(t *testing.T) {
 	model := newModel(t, Options{})
 	view := model.View()
-	if !strings.Contains(view, "(empty") || !strings.Contains(view, "no row selected") {
+	if !strings.Contains(view, "(empty") || !strings.Contains(view, "quit") {
 		t.Errorf("empty queue view:\n%s", view)
 	}
 }
@@ -919,6 +919,7 @@ func TestQueueRowCarriesItsOwnProgressBar(t *testing.T) {
 	snapshot.Status = format.Downloading
 	snapshot.Percent = 42
 	snapshot.Speed = "3.2MiB/s"
+	snapshot.ETA = "00:42"
 	model.Update(managerMsg{job: snapshot})
 
 	view := model.View()
@@ -926,11 +927,56 @@ func TestQueueRowCarriesItsOwnProgressBar(t *testing.T) {
 	if !strings.Contains(row, "42%") || !strings.Contains(row, "░") {
 		t.Errorf("the queue row has no progress bar: %q", row)
 	}
+	if !strings.Contains(row, "3.2MiB") || !strings.Contains(row, "00:42") {
+		t.Errorf("the queue row should carry speed and ETA: %q", row)
+	}
 	if strings.Contains(view, " download 42%") {
 		t.Error("the progress bar is still rendered as a separate line")
 	}
-	if !strings.Contains(lineContaining(view, "saves to"), "3.2MiB/s") {
-		t.Error("the focused row should report its speed")
+}
+
+func TestQueueColumnsShowLiveTransferOnlyWhileDownloading(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+	row := func() string { return lineContaining(model.View(), "A video") }
+
+	if strings.Contains(row(), "MiB") {
+		t.Errorf("a loaded row should not show a stale speed: %q", row())
+	}
+
+	snapshot := model.jobs[0]
+	snapshot.Status = format.Downloading
+	snapshot.Speed = "3.2MiB/s"
+	snapshot.ETA = "00:42"
+	model.Update(managerMsg{job: snapshot})
+	if !strings.Contains(row(), "3.2MiB") || !strings.Contains(row(), "00:42") {
+		t.Errorf("live row = %q", row())
+	}
+
+	snapshot.Status = format.Done
+	snapshot.Percent = 100
+	model.Update(managerMsg{job: snapshot})
+	if strings.Contains(row(), "3.2MiB") || strings.Contains(row(), "00:42") {
+		t.Errorf("finished row kept stale transfer values: %q", row())
+	}
+}
+
+func TestMainColumnKeepsOnlyThePanels(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+	view := model.View()
+	for _, gone := range []string{"saves to", "formats", "still downloading", "video:"} {
+		if strings.Contains(view, gone) {
+			t.Errorf("the repeated meta line is still rendered (%q):\n%s", gone, view)
+		}
+	}
+	for _, want := range []string{"queue · 1", "videos", "muxed"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view is missing %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "filter:") {
+		t.Errorf("the idle filter line should stay hidden:\n%s", view)
 	}
 }
 

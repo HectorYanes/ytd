@@ -10,20 +10,17 @@ directory, and it merges the usual MP4 video+audio pair itself, so it needs no
 ```
 ┌ ytd — yt-dlp queue                                    out ~/Downloads
 │ › paste a URL (or several, space separated) and press Enter
-│ #  título                  calidad       audio        estado        tamaño
-│ 1  Big Buck Bunny 60fps    1080p60 · av1 opus 160k    descargando (42%)  4.1M
+│ #  título               calidad       audio     estado        vel.   eta    tamaño
+│ 1  Big Buck Bunny 60fps 1080p60 · av1 opus 160k ███░░░ 42%   3.2MiB 00:42  4.1M
 │
-│ 2160p60 · av1 · video-only
-│ 1080p60 · av1 · video-only
-│ 1080p   · h264 · video-only
-│ audio   · opus · audio-only
+│ videos · 3
+│ sel res      vcodec fps  br    size
+│ V   399      1080p60  av1  60   3.0M  —
+│     137      1080p    h264 30   4.4M  —
 │
-│ / filter…                              kind:all ext:mp4 sized:false hls:true
-│ sel id    kind   res      vcodec acodec hdr fps br     size    ext  src note
-│ V   399   video  1080p60  av1    —      —   60  3.0M   —       mp4  —   —
-│ A   251   audio  audio    —      opus   —   —   160k   —       webm —   —
-│
-│ Big Buck Bunny · calidad: 1080p60 · av1 · audio: opus 160k · -f 399+251
+│ muxed · 1
+│ sel res      vcodec acodec fps  br    size
+│     18       360p     h264   aac  30   700k  —
 ```
 
 ## Install
