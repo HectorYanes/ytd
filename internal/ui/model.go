@@ -493,7 +493,8 @@ func (m *Model) applyAnalysis(msg analyzeMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		job.Status = format.Error
-		job.Error = truncate(msg.err.Error(), 110)
+		// The log wraps this in full; only the status cell is short.
+		job.Error = truncate(msg.err.Error(), 2000)
 		m.writeLog("error", fmt.Sprintf("could not analyze %s: %s", job.URL, job.Error))
 		m.notify("Could not analyze: " + job.Error)
 		m.refreshDerived()

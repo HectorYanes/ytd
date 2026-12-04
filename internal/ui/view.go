@@ -417,7 +417,7 @@ func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused 
 // the plain status label otherwise.
 func statusCell(job format.Job, width int) string {
 	if job.Status != format.Downloading {
-		return format.StatusLabel(job.Status, job.Percent, job.Error)
+		return format.StatusLabel(job.Status, job.Percent)
 	}
 	whole := clamp(int(job.Percent+0.5), 0, 100)
 	barWidth := max(4, width-6)
@@ -779,26 +779,82 @@ func (m *Model) logEntries(limit, width int) []string {
 	if limit <= 0 {
 		return nil
 	}
-	entries := m.logLines
-	if len(entries) > limit {
-		entries = entries[len(entries)-limit:]
-	}
-	out := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		text := truncate(entry.text, max(8, width))
-		switch entry.level {
-		case "warn":
-			text = warnStyle.Render(text)
-		case "error":
-			text = errorStyle.Render(text)
-		case "ok":
-			text = okStyle.Render(text)
-		default:
-			text = dimStyle.Render(text)
+	width = max(8, width)
+	out := make([]string, 0, limit)
+	for _, entry := range m.logLines {
+		for _, line := range wrapCells(entry.text, width) {
+			out = append(out, styleLogLine(entry.level, line))
 		}
-		out = append(out, text)
+	}
+	if len(out) > limit {
+		out = out[len(out)-limit:]
 	}
 	return out
+}
+
+func styleLogLine(level, text string) string {
+	switch level {
+	case "warn":
+		return warnStyle.Render(text)
+	case "error":
+		return errorStyle.Render(text)
+	case "ok":
+		return okStyle.Render(text)
+	default:
+		return dimStyle.Render(text)
+	}
+}
+
+// wrapCells breaks text into lines of at most width display cells. It breaks
+// at the last space when one fits, and hard-breaks long unspaced runs such as
+// paths and URLs so no content is lost.
+func wrapCells(text string, width int) []string {
+	if width < 1 {
+		return []string{text}
+	}
+	var lines []string
+	var line []rune
+	cells := 0
+	flush := func() {
+		lines = append(lines, string(line))
+		line = nil
+		cells = 0
+	}
+	for _, r := range text {
+		runeWidth := ansi.StringWidth(string(r))
+		if cells+runeWidth > width && len(line) > 0 {
+			if space := lastSpaceIndex(line); space > 0 {
+				lines = append(lines, string(line[:space]))
+				line = append([]rune{}, line[space+1:]...)
+				cells = cellsOf(line)
+				if cells+runeWidth > width {
+					flush()
+				}
+			} else {
+				flush()
+			}
+		}
+		line = append(line, r)
+		cells += runeWidth
+	}
+	return append(lines, string(line))
+}
+
+func lastSpaceIndex(line []rune) int {
+	for index := len(line) - 1; index > 0; index-- {
+		if line[index] == ' ' {
+			return index
+		}
+	}
+	return -1
+}
+
+func cellsOf(line []rune) int {
+	total := 0
+	for _, r := range line {
+		total += ansi.StringWidth(string(r))
+	}
+	return total
 }
 
 func (m *Model) footerView() string {

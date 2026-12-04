@@ -204,7 +204,7 @@ func (m *Manager) run(uid int) {
 		}
 		m.mu.Lock()
 		job.Status = format.Error
-		job.Error = truncate(lastError, 120)
+		job.Error = truncate(lastError, 2000)
 		m.mu.Unlock()
 	} else {
 		m.mu.Lock()

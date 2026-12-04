@@ -560,7 +560,8 @@ func TestManagerReportsTheMergedFile(t *testing.T) {
 func TestManagerMarksErrors(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
 	manager.Prefix = []string{"yt-dlp"}
-	manager.Spawn = staticSpawn([]string{"ERROR: [youtube] x: Video unavailable"}, fmt.Errorf("exit status 1"))
+	message := "ERROR: [youtube] x: Video unavailable " + strings.Repeat("and the explanation keeps going ", 8) + "END"
+	manager.Spawn = staticSpawn([]string{message}, fmt.Errorf("exit status 1"))
 
 	manager.Submit(*format.NewJob(7, "URL"))
 	manager.Wait()
@@ -571,6 +572,10 @@ func TestManagerMarksErrors(t *testing.T) {
 	}
 	if !strings.Contains(final.Error, "unavailable") {
 		t.Errorf("error = %q", final.Error)
+	}
+	// The log wraps the reason, so nothing can be cut here.
+	if !strings.Contains(final.Error, "END") {
+		t.Errorf("manager truncated the error before the log: %q", final.Error)
 	}
 }
 

@@ -605,16 +605,14 @@ const (
 	Cancelled   Status = "cancelado"
 )
 
-// StatusLabel renders the estado cell.
-func StatusLabel(status Status, percent float64, errText string) string {
+// StatusLabel renders the estado cell. The error detail goes to the log, which
+// wraps it; the narrow status column only has room for the label.
+func StatusLabel(status Status, percent float64) string {
 	switch status {
 	case Downloading:
 		return fmt.Sprintf("descargando (%.0f%%)", percent)
 	case Error:
-		if errText != "" {
-			return "error: " + errText
-		}
-		return "error"
+		return "ERROR"
 	}
 	return string(status)
 }

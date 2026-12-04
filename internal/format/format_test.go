@@ -289,20 +289,18 @@ func TestFormatSelector(t *testing.T) {
 }
 
 func TestStatusLabelVariants(t *testing.T) {
-	if got := StatusLabel(Loaded, 0, ""); got != "cargada" {
+	if got := StatusLabel(Loaded, 0); got != "cargada" {
 		t.Errorf("loaded = %q", got)
 	}
-	if got := StatusLabel(Downloading, 45.4, ""); got != "descargando (45%)" {
+	if got := StatusLabel(Downloading, 45.4); got != "descargando (45%)" {
 		t.Errorf("downloading = %q", got)
 	}
-	if got := StatusLabel(Done, 100, ""); got != "completado" {
+	if got := StatusLabel(Done, 100); got != "completado" {
 		t.Errorf("done = %q", got)
 	}
-	if got := StatusLabel(Error, 0, "boom"); got != "error: boom" {
+	// The error detail lives in the log; the status cell stays a fixed label.
+	if got := StatusLabel(Error, 0); got != "ERROR" {
 		t.Errorf("error = %q", got)
-	}
-	if got := StatusLabel(Error, 0, ""); got != "error" {
-		t.Errorf("error without text = %q", got)
 	}
 }
 

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -165,6 +166,16 @@ func TestAnalysisErrorMarksTheRow(t *testing.T) {
 	job := model.jobs[0]
 	if job.Status != format.Error || !strings.Contains(job.Error, "deadline") {
 		t.Errorf("row = %+v", job)
+	}
+
+	// The log renders the whole reason, so the UI must not cut it short.
+	long := errors.New("yt-dlp failed: " + strings.Repeat("the reason keeps going ", 8) + "END")
+	model.addURL("https://example.test/b")
+	uid := model.jobs[len(model.jobs)-1].UID
+	model.Update(analyzeMsg{uid: uid, err: long})
+	stored := model.jobs[len(model.jobs)-1].Error
+	if !strings.Contains(stored, "END") {
+		t.Errorf("analysis error was truncated before the log: %q", stored)
 	}
 }
 
@@ -659,6 +670,56 @@ func TestLogHidesItselfOnASmallTerminal(t *testing.T) {
 	press(model, "l")
 	if strings.Contains(model.View(), "╭─ log") {
 		t.Error("toggling the log cannot force it into a terminal that is too small")
+	}
+}
+
+func TestErrorStatusStaysShortAndTheLogKeepsIt(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+
+	message := "merging 137 + 140 into mp4 needs ffmpeg, which is not installed; pick a muxed format or install ffmpeg"
+	snapshot := model.jobs[0]
+	snapshot.Status = format.Error
+	snapshot.Error = message
+	model.Update(managerMsg{job: snapshot})
+
+	if cell := statusCell(model.jobs[0], 16); cell != "ERROR" {
+		t.Errorf("status cell = %q, want just ERROR", cell)
+	}
+	found := false
+	for _, entry := range model.logLines {
+		if entry.level == "error" && strings.Contains(entry.text, message) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the log lost the error detail: %+v", model.logLines)
+	}
+}
+
+func TestLogEntriesWrapLongLines(t *testing.T) {
+	model := newModel(t, Options{})
+	model.logLines = []logEntry{{level: "error", text: strings.Repeat("very-long-error-text ", 4)}}
+
+	lines := model.logEntries(50, 20)
+	if len(lines) < 2 {
+		t.Fatalf("long log line stayed on one line: %v", lines)
+	}
+	for _, line := range lines {
+		if width := ansi.StringWidth(line); width > 20 {
+			t.Errorf("wrapped line is %d cells wide: %q", width, ansi.Strip(line))
+		}
+	}
+}
+
+func TestWrapCellsReconstructsTheText(t *testing.T) {
+	text := "/a/very/long/path/without/spaces/that/must/break.mp4"
+	lines := wrapCells(text, 17)
+	if len(lines) < 2 {
+		t.Fatalf("text was not wrapped: %v", lines)
+	}
+	if joined := strings.Join(lines, ""); joined != text {
+		t.Errorf("wrapping changed the text: %q", joined)
 	}
 }
 
