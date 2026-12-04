@@ -112,6 +112,7 @@ type Model struct {
 	mergeFormat   string
 	maxConcurrent int
 	ffmpeg        string
+	nativeMerge   bool
 	ytdlpOrigin   string
 	jsRuntime     string
 
@@ -202,6 +203,7 @@ func New(options Options) *Model {
 		mergeFormat:   mergeFormat,
 		maxConcurrent: options.MaxConcurrent,
 		ffmpeg:        ytdlp.DetectFFmpeg(),
+		nativeMerge:   ytdlp.NativeMergeEnabled(),
 		ytdlpOrigin:   "",
 		jsRuntime:     ytdlp.JSRuntime(ytdlp.RuntimeDirs()),
 		width:         100,
@@ -274,6 +276,9 @@ func New(options Options) *Model {
 		m.writeLog("dim", fmt.Sprintf("ffmpeg: %s", m.ffmpeg))
 	} else {
 		m.writeLog("warn", "ffmpeg not found: ytd merges MP4 video+audio itself. WebM/MKV streams and metadata/thumbnail embedding still need ffmpeg.")
+	}
+	if m.nativeMerge {
+		m.writeLog("warn", "YTD_NATIVE_MERGE is set: ytd merges MP4 video+audio in Go and skips metadata/thumbnail embedding.")
 	}
 	if m.jsRuntime == "" {
 		m.writeLog("warn", "No JavaScript runtime found: YouTube will not list formats. Install deno or node, or run ytd --update.")
@@ -1074,10 +1079,11 @@ func (m *Model) ensureSelection(job *format.Job) {
 	}
 }
 
-// defaultSelection picks the usual best pair, but when ffmpeg is missing it
-// prefers a pair the Go muxer can join, so the default download still works.
+// defaultSelection picks the usual best pair, but when ffmpeg is missing or the
+// pure-Go muxer is forced it stays inside the MP4/AAC pairs that muxer can join,
+// so the row does not default to an AV1+Opus pair it cannot merge.
 func (m *Model) defaultSelection(formats []format.Fmt) (string, string) {
-	if m.ffmpeg == "" {
+	if m.ffmpeg == "" || m.nativeMerge {
 		return format.DefaultMP4Selection(formats)
 	}
 	return format.DefaultSelection(formats, "")

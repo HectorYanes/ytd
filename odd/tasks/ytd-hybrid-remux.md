@@ -24,8 +24,10 @@ Branch: `feat/hybrid-remux`. Delivery: `single-pr`. Runner: `go test ./...`
   in its yt-dlp config, that location also counts as "ffmpeg available".
 - **S5**. On the hybrid path yt-dlp must not run any ffmpeg postprocessor:
   the invocation carries `--fixup never`, `--no-embed-metadata`,
-  `--no-embed-thumbnail`, `--no-embed-subs`, `--no-remux-video` and `--no-exec`,
-  which override the matching options from the user's config. The user's config
+  `--no-embed-thumbnail`, `--no-embed-subs` and `--no-exec`,
+  which override the matching options from the user's config. Every one of
+  those flags must exist in the yt-dlp the app actually runs: an unknown flag
+  makes it print its usage and exit 2. The user's config
   still supplies cookies, output template and paths. The classic path is kept
   whenever ffmpeg exists, so embedding behavior is unchanged for those users.
 - **S6**. Progress covers both downloads; cancel kills the active run; a
@@ -37,7 +39,8 @@ Branch: `feat/hybrid-remux`. Delivery: `single-pr`. Runner: `go test ./...`
   with the tools embedded.
 - **S8**. No regression: single-stream (muxed) downloads still let yt-dlp do
   the work, playlists keep expanding, queue persistence keeps working, and the
-  existing suite stays green. When ffmpeg is absent, the UI's default pair
+  existing suite stays green. When ffmpeg is absent, or the pure-Go muxer is
+  forced with `YTD_NATIVE_MERGE`, the UI's default pair
   prefers a muxable MP4/AAC combination so the common download still works.
 
 ## Tasks
@@ -73,3 +76,16 @@ Branch: `feat/hybrid-remux`. Delivery: `single-pr`. Runner: `go test ./...`
 - **L5** decision: without ffmpeg the UI default is `DefaultMP4Selection`, so a
   YouTube 4K row defaults to AV1 MP4 + AAC instead of AV1 + Opus, which the Go
   muxer cannot join. An explicit incompatible choice still fails loudly.
+- **L6** bugfix: the neutral flag list included `--no-remux-video`, which the
+  resolved yt-dlp does not define. It printed its usage and exited 2, so every
+  hybrid download failed before the first byte. Removed it and added an opt-in
+  guard, `TestNeutralFlagsExistInTheResolvedYtDlp`, which checks each neutral
+  flag against the `--help` of the binary on this machine.
+- **L7** bugfix: with `YTD_NATIVE_MERGE` set on a machine that has ffmpeg, the
+  default pair stayed AV1+Opus and the forced Go path was silently skipped.
+  `defaultSelection` now uses `DefaultMP4Selection` when the muxer is forced,
+  and the UI logs that metadata/thumbnail embedding is skipped.
+- **L8** evidence: `TestHybridDownloadRealURL` (`YTD_E2E=1`) ran the whole path
+  against a tiny public video — 28.4 s, muxable pair 133+140, ffprobe reads
+  video and audio from the merged file, and the temp dir holds only the final
+  MP4. This is the live run that the earlier unit-only evidence was missing.

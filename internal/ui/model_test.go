@@ -723,6 +723,23 @@ func TestWrapCellsReconstructsTheText(t *testing.T) {
 	}
 }
 
+func TestNativeMergeKeepsTheDefaultPairMuxable(t *testing.T) {
+	model := newModel(t, Options{})
+	model.ffmpeg = "/usr/bin/ffmpeg"
+
+	model.nativeMerge = true
+	videoID, audioID := model.defaultSelection(fixtureFormats())
+	if videoID != "399" || audioID != "140" {
+		t.Errorf("native merge default = %s+%s, want 399+140 (mp4 video + aac)", videoID, audioID)
+	}
+
+	model.nativeMerge = false
+	videoID, audioID = model.defaultSelection(fixtureFormats())
+	if videoID != "399" || audioID != "251" {
+		t.Errorf("classic default = %s+%s, want 399+251 (best audio)", videoID, audioID)
+	}
+}
+
 func TestFilterAndUrlAreasTakePrintableKeys(t *testing.T) {
 	model := newModel(t, Options{})
 	focusQueue(model)

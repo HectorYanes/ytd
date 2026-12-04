@@ -40,7 +40,6 @@ var neutralPostprocessors = []string{
 	"--no-embed-metadata",
 	"--no-embed-thumbnail",
 	"--no-embed-subs",
-	"--no-remux-video",
 	"--no-exec",
 }
 

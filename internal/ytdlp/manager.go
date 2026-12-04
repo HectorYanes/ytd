@@ -99,6 +99,12 @@ type Manager struct {
 	maxObserved int
 }
 
+// NativeMergeEnabled reports whether the environment forces the pure-Go muxer
+// even when ffmpeg exists.
+func NativeMergeEnabled() bool {
+	return os.Getenv("YTD_NATIVE_MERGE") != ""
+}
+
 // NewManager builds a pool. maxConcurrent below one is raised to one.
 func NewManager(outDir string, maxConcurrent int, onUpdate func(format.Job)) *Manager {
 	if maxConcurrent < 1 {
@@ -110,7 +116,7 @@ func NewManager(outDir string, maxConcurrent int, onUpdate func(format.Job)) *Ma
 		OnUpdate:      onUpdate,
 		MergeFormat:   DetectUserMergeFormat(),
 		FFmpegPath:    DetectFFmpeg(),
-		NativeMerge:   os.Getenv("YTD_NATIVE_MERGE") != "",
+		NativeMerge:   NativeMergeEnabled(),
 		Merge:         remux.MergeMP4,
 		jobs:          map[int]*format.Job{},
 		running:       map[int]context.CancelFunc{},

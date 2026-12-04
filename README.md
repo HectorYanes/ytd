@@ -113,9 +113,9 @@ streams, `Enter` applies, `Esc` cancels.
   video-only stream (h264, h265 or av1) plus an AAC audio-only stream, ytd
   downloads each with `-f <id>` and remuxes them into a progressive MP4 itself.
   Any other pair, an MKV/WebM container, or metadata/thumbnail embedding still
-  goes through yt-dlp's own ffmpeg merge. With no ffmpeg installed, ytd picks a
-  muxable pair by default and reports a clear error if you force an unsupported
-  one instead of leaving a partial file.
+  goes through yt-dlp's own ffmpeg merge. With no ffmpeg installed, or with
+  `YTD_NATIVE_MERGE=1`, ytd picks a muxable pair by default and reports a clear
+  error if you force an unsupported one instead of leaving a partial file.
 - **Binaries are managed.** The first run downloads yt-dlp and deno into
   `<cache>/ytd/bin` (`~/.cache/ytd/bin` on Linux, `~/Library/Caches/...` on
   macOS, `%LOCALAPPDATA%` on Windows) and verifies the published checksums.

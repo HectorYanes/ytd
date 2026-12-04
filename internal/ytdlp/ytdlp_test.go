@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -676,13 +677,13 @@ func TestHybridCommandShapes(t *testing.T) {
 	job.VideoID, job.AudioID = "137", "140"
 
 	stream := StreamCommand([]string{"yt-dlp"}, *job, "/out", job.VideoID)
-	wantStream := "yt-dlp -f 137 --fixup never --no-embed-metadata --no-embed-thumbnail --no-embed-subs --no-remux-video --no-exec -P home:/out --newline URL"
+	wantStream := "yt-dlp -f 137 --fixup never --no-embed-metadata --no-embed-thumbnail --no-embed-subs --no-exec -P home:/out --newline URL"
 	if strings.Join(stream, " ") != wantStream {
 		t.Errorf("stream command = %v", stream)
 	}
 
 	neutral := NeutralDownloadCommand([]string{"yt-dlp"}, *job, "/out")
-	wantNeutral := "yt-dlp -f 137+140 --fixup never --no-embed-metadata --no-embed-thumbnail --no-embed-subs --no-remux-video --no-exec -P home:/out --newline URL"
+	wantNeutral := "yt-dlp -f 137+140 --fixup never --no-embed-metadata --no-embed-thumbnail --no-embed-subs --no-exec -P home:/out --newline URL"
 	if strings.Join(neutral, " ") != wantNeutral {
 		t.Errorf("neutral command = %v", neutral)
 	}
@@ -771,10 +772,10 @@ func TestManagerMergesStreamsInGoWithoutFFmpeg(t *testing.T) {
 	if len(commands) != 2 {
 		t.Fatalf("spawned %d processes, want 2", len(commands))
 	}
-	if joined := strings.Join(commands[0], " "); !strings.Contains(joined, "-f 137") || !strings.Contains(joined, "--no-remux-video") {
+	if joined := strings.Join(commands[0], " "); !strings.Contains(joined, "-f 137") || !strings.Contains(joined, "--fixup never") {
 		t.Errorf("video command = %v", commands[0])
 	}
-	if joined := strings.Join(commands[1], " "); !strings.Contains(joined, "-f 140") || !strings.Contains(joined, "--no-remux-video") {
+	if joined := strings.Join(commands[1], " "); !strings.Contains(joined, "-f 140") || !strings.Contains(joined, "--fixup never") {
 		t.Errorf("audio command = %v", commands[1])
 	}
 
@@ -853,6 +854,31 @@ func TestManagerKeepsClassicMergeWhenFFmpegExists(t *testing.T) {
 	}
 }
 
+// TestNeutralFlagsExistInTheResolvedYtDlp pins the neutral postprocessor flags
+// to the yt-dlp help of the binary this machine actually runs. A flag yt-dlp
+// does not know makes it print its usage and exit 2, which looks like a
+// download failure to the user.
+func TestNeutralFlagsExistInTheResolvedYtDlp(t *testing.T) {
+	resolution, err := Resolve()
+	if err != nil {
+		t.Skipf("no yt-dlp available: %v", err)
+	}
+	cmd := exec.Command(resolution.Prefix[0], append(resolution.Prefix[1:], "--help")...)
+	cmd.Env = ChildEnv(nil)
+	help, err := cmd.Output()
+	if err != nil {
+		t.Skipf("yt-dlp --help failed: %v", err)
+	}
+	for _, flag := range neutralPostprocessors {
+		if !strings.HasPrefix(flag, "--") {
+			continue
+		}
+		if !bytes.Contains(help, []byte(flag)) {
+			t.Errorf("neutral flag %q is not in this yt-dlp's help", flag)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // real network probe (opt-in: YTD_E2E=1)
 // ---------------------------------------------------------------------------
@@ -878,4 +904,72 @@ func TestAnalyzeRealURL(t *testing.T) {
 		t.Errorf("unexpected result: title=%q formats=%d default=%q+%q infoType=%q",
 			result.Info.Title, len(result.Formats), videoID, audioID, result.Info.Type)
 	}
+}
+
+// TestHybridDownloadRealURL runs the whole hybrid path against a tiny public
+// video: two yt-dlp runs, the Go merge, and the finished file. It is opt-in
+// because it downloads from YouTube and needs the user's cookies config.
+func TestHybridDownloadRealURL(t *testing.T) {
+	if os.Getenv("YTD_E2E") == "" {
+		t.Skip("set YTD_E2E=1 to run the real hybrid download")
+	}
+	resolution, err := Resolve()
+	if err != nil {
+		t.Skipf("no yt-dlp available: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	url := "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+	result, err := Analyze(ctx, url, true, 180*time.Second)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	videoID, audioID := format.DefaultMP4Selection(result.Formats)
+	if videoID == "" || audioID == "" {
+		t.Fatalf("no muxable MP4/AAC pair in %d formats", len(result.Formats))
+	}
+
+	job := *format.NewJob(1, url)
+	job.Formats = result.Formats
+	job.VideoID, job.AudioID = videoID, audioID
+	outDir := t.TempDir()
+	manager := NewManager(outDir, 1, nil)
+	manager.Prefix = resolution.Prefix
+	manager.NativeMerge = true
+	// Force the Go path even when this machine has ffmpeg.
+	manager.FFmpegPath = ""
+	manager.Submit(job)
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done {
+		t.Fatalf("status=%s error=%s", final.Status, final.Error)
+	}
+	if !strings.HasPrefix(final.Path, outDir) {
+		t.Fatalf("wrote outside the temp dir: %s", final.Path)
+	}
+	if info, err := os.Stat(final.Path); err != nil || info.Size() == 0 {
+		t.Fatalf("merged file = %v err=%v", info, err)
+	}
+
+	if ffprobe, err := exec.LookPath("ffprobe"); err == nil {
+		out, probeErr := exec.Command(ffprobe, "-v", "error",
+			"-show_entries", "stream=codec_type", "-of", "csv=p=0", final.Path).Output()
+		if probeErr != nil {
+			t.Fatalf("ffprobe: %v", probeErr)
+		}
+		if !strings.Contains(string(out), "video") || !strings.Contains(string(out), "audio") {
+			t.Errorf("merged file streams = %q", out)
+		}
+	}
+
+	filepath.WalkDir(outDir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		if path != final.Path {
+			t.Errorf("leftover file: %s", path)
+		}
+		return nil
+	})
 }
