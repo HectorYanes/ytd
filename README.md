@@ -125,9 +125,13 @@ streams, `Enter` applies, `Esc` cancels.
 - **No formats listed for a YouTube URL** — YouTube needs a JavaScript runtime
   to expose formats at all. The app warns at startup; `ytd --update` installs
   `deno`. Without it, even `-f 18` fails with `Requested format is not available`.
-- **`ERROR: failed to read from keyring`** — yt-dlp's cookie backend could not
-  reach the secret store. Downloads usually still work; unlock the keyring or
-  drop `--cookies-from-browser` from the config if it keeps failing.
+- **`ERROR: failed to read from keyring`** — the keyring suffix in
+  `--cookies-from-browser` does not match the desktop's secret store, so the
+  session cookies are never decrypted and age-gated or bot-checked videos fail
+  as if you were logged out. On KDE, Brave encrypts with KWallet, so
+  `brave+gnomekeyring` fails and `brave+kwallet` (or just `brave`, which
+  auto-detects) works. Do not drop `--cookies-from-browser`: without cookies
+  those videos cannot be analyzed at all.
 - **A merge falls back to re-encoding** — one of the two streams is not
   compatible with `--merge-output-format`. The explorer marks those rows and the
   editor flags them; `c` shows only compatible ones.
