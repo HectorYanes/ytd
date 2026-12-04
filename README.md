@@ -145,10 +145,14 @@ streams, `Enter` applies, `Esc` cancels.
 ## Development
 
 ```sh
-go test ./...            # unit and program tests, no network
+make build               # build/ytd-linux-{amd64,arm64} and the Windows .exe
+make test                # unit and program tests, no network
 YTD_E2E=1 go test ./...  # adds the real YouTube probes
 go vet ./... && gofmt -l .
 ```
+
+`make build` cross-compiles with `CGO_ENABLED=0` and stamps the version from
+`git describe`; `build/` is gitignored. `make clean` removes it.
 
 Layout: `internal/format` (the domain model: formats, filters, compatibility,
 selection, job), `internal/ytdlp` (the yt-dlp boundary: resolution, config,
