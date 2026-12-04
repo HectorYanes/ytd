@@ -270,7 +270,7 @@ func Update(ctx context.Context, client *http.Client, logf func(string)) error {
 		if err != nil {
 			return err
 		}
-		logf("downloading deno into " + dir + " (about 90 MB, this takes a minute)")
+		logf("downloading deno into " + dir + " (about 40 MB compressed)")
 		release := "https://github.com/denoland/deno/releases/latest/download/"
 		archive := "deno-" + target + ".zip"
 		dest := filepath.Join(dir, DenoName())

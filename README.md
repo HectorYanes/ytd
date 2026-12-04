@@ -32,8 +32,8 @@ Download `ytd-windows-amd64.exe` from the
 [releases page](https://github.com/HectorYanes/ytd/releases) and double-click it.
 That single exe is the whole program: on the first run it downloads `yt-dlp` and
 `deno` (if they are not already on `PATH`) into `%LOCALAPPDATA%\ytd\bin` — about
-100 MB, checksums verified — and then opens the queue. Later runs start
-immediately.
+65 MB of downloads, checksums verified, roughly 125 MB on disk — and then opens
+the queue. Later runs start immediately.
 
 SmartScreen may warn because the binary is unsigned: `More info` → `Run anyway`.
 
