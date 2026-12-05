@@ -146,13 +146,20 @@ and keyring suffixes stay in your hand, in the yt-dlp config.
   takes anything. The one exception is the browser chosen in `Ajustes`: while it
   is set, `--cookies-from-browser` is passed on the command line and therefore
   overrides a `--cookies-from-browser` in your config.
-- **The merge is usually Go, not ffmpeg.** When the chosen pair is an MP4
-  video-only stream (h264, h265 or av1) plus an AAC audio-only stream, ytd
-  downloads each with `-f <id>` and remuxes them into a progressive MP4 itself.
-  Any other pair, an MKV/WebM container, or metadata/thumbnail embedding still
-  goes through yt-dlp's own ffmpeg merge. With no ffmpeg installed, or with
-  `YTD_NATIVE_MERGE=1`, ytd picks a muxable pair by default and reports a clear
-  error if you force an unsupported one instead of leaving a partial file.
+- **The merge is Go first, ffmpeg as the safety net.** When the chosen pair is an
+  MP4 video-only stream (h264, h265 or av1) plus an AAC audio-only stream, ytd
+  downloads each with `-f <id>` and remuxes them into a progressive MP4 itself,
+  with or without ffmpeg. If the muxer cannot handle the files and ffmpeg is
+  installed, ytd retries the pair through yt-dlp's classic ffmpeg merge instead
+  of failing. When your yt-dlp config asks for postprocessing the muxer cannot
+  do (metadata, thumbnail or subtitle embedding, fixup, remux/recode,
+  `--extract-audio`…), ytd keeps that classic merge so nothing requested is
+  silently dropped. Any other pair, an MKV/WebM container, or a config that asks
+  for those postprocessors still goes through yt-dlp's own ffmpeg merge. With no
+  ffmpeg installed, ytd picks a muxable pair by default and reports a clear
+  error when the muxer cannot join one. `YTD_NATIVE_MERGE=1` forces the muxer
+  even when ffmpeg exists; a failed merge still falls back to ffmpeg when it is
+  available.
 - **Binaries are managed.** The first run downloads yt-dlp and deno into
   `<cache>/ytd/bin` (`~/.cache/ytd/bin` on Linux, `~/Library/Caches/...` on
   macOS, `%LOCALAPPDATA%` on Windows) and verifies the published checksums.
@@ -182,8 +189,9 @@ and keyring suffixes stay in your hand, in the yt-dlp config.
   yourself and set `YTD_YTDLP`.
 - **`ffmpeg is not installed` on a WebM or MKV row** — the Go muxer only joins
   MP4 h264/h265/av1 with AAC. Pick an MP4/AAC pair (the `c` filter shows
-  compatible streams), or install ffmpeg. `YTD_NATIVE_MERGE=1` forces the Go
-  muxer even when ffmpeg exists, which skips metadata and thumbnail embedding.
+  compatible streams), or install ffmpeg. With ffmpeg present, a config that
+  asks for embedding or fixup keeps the classic merge on purpose, because the
+  Go muxer cannot do that work.
 
 ## Development
 

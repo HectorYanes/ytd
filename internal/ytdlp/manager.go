@@ -3,6 +3,7 @@ package ytdlp
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -84,9 +85,13 @@ type Manager struct {
 	// FFmpegPath is the ffmpeg found on PATH; empty means the machine has none.
 	FFmpegPath string
 	// NativeMerge forces the pure-Go muxer even when ffmpeg exists. It is off
-	// unless YTD_NATIVE_MERGE is set, so existing installs keep their
-	// ffmpeg-based behavior (metadata and thumbnail embedding included).
+	// unless YTD_NATIVE_MERGE is set.
 	NativeMerge bool
+	// UserPostProcessing is true when the user's yt-dlp config asks for
+	// postprocessing the pure-Go merge cannot do (metadata, thumbnail,
+	// subtitles, fixup…). With ffmpeg available, such a config keeps the
+	// classic merge so nothing requested is silently dropped.
+	UserPostProcessing bool
 	// Merge joins a video and an audio file; tests replace it with a fake.
 	Merge func(videoPath, audioPath, outPath string) error
 
@@ -112,17 +117,18 @@ func NewManager(outDir string, maxConcurrent int, onUpdate func(format.Job)) *Ma
 		maxConcurrent = 1
 	}
 	return &Manager{
-		OutDir:        outDir,
-		MaxConcurrent: maxConcurrent,
-		OnUpdate:      onUpdate,
-		MergeFormat:   DetectUserMergeFormat(),
-		FFmpegPath:    DetectFFmpeg(),
-		NativeMerge:   NativeMergeEnabled(),
-		Merge:         remux.MergeMP4,
-		jobs:          map[int]*format.Job{},
-		running:       map[int]context.CancelFunc{},
-		queued:        map[int]bool{},
-		sem:           make(chan struct{}, maxConcurrent),
+		OutDir:             outDir,
+		MaxConcurrent:      maxConcurrent,
+		OnUpdate:           onUpdate,
+		MergeFormat:        DetectUserMergeFormat(),
+		FFmpegPath:         DetectFFmpeg(),
+		NativeMerge:        NativeMergeEnabled(),
+		UserPostProcessing: DetectUserPostProcessing(),
+		Merge:              remux.MergeMP4,
+		jobs:               map[int]*format.Job{},
+		running:            map[int]context.CancelFunc{},
+		queued:             map[int]bool{},
+		sem:                make(chan struct{}, maxConcurrent),
 	}
 }
 
@@ -251,13 +257,26 @@ func (m *Manager) CookiesBrowser() string {
 	return m.cookies
 }
 
-// download chooses how this row is fetched: the pure-Go merge when ffmpeg is
-// missing (or the user forced it) and the pair is MP4-compatible, the classic
-// yt-dlp merge otherwise.
+// download chooses how this row is fetched: the pure-Go merge first for
+// MP4-compatible pairs (always when ffmpeg is missing or forced), falling back
+// to yt-dlp's classic ffmpeg merge when the muxer cannot handle the files. A
+// config that asks for postprocessing the muxer cannot do keeps the classic
+// path so nothing is silently dropped.
 func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string, outDir string) error {
 	mergeable := job.NativeMP4Merge(m.MergeFormat)
-	if mergeable && (m.NativeMerge || m.FFmpegPath == "") {
-		return m.hybridDownload(ctx, uid, job, prefix, outDir)
+	forced := m.NativeMerge || m.FFmpegPath == ""
+	if mergeable && (forced || !m.UserPostProcessing) {
+		err := m.hybridDownload(ctx, uid, job, prefix, outDir)
+		if err == nil {
+			return nil
+		}
+		var mergeErr mergeFailure
+		if m.FFmpegPath == "" || !errors.As(err, &mergeErr) {
+			return err
+		}
+		if m.OnLine != nil {
+			m.OnLine(uid, "native merge failed, retrying through ffmpeg: "+mergeErr.Error())
+		}
 	}
 	if job.HasSeparateStreams() && m.FFmpegPath == "" {
 		return fmt.Errorf(
@@ -376,7 +395,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 		merge = remux.MergeMP4
 	}
 	if err := merge(videoPath, audioPath, merged); err != nil {
-		return fmt.Errorf("merge video and audio: %w", err)
+		return mergeFailure{err: err}
 	}
 	if err := replaceFile(merged, videoPath); err != nil {
 		return err
@@ -525,6 +544,15 @@ func (m *Manager) forwardLine(uid int, line string, forwarded int, last string) 
 	m.OnLine(uid, line)
 	return forwarded + 1, line
 }
+
+// mergeFailure wraps an error from the pure-Go muxer so the pool can tell it
+// from a download failure and retry through ffmpeg when one is available.
+type mergeFailure struct {
+	err error
+}
+
+func (e mergeFailure) Error() string { return "merge video and audio: " + e.err.Error() }
+func (e mergeFailure) Unwrap() error { return e.err }
 
 type exitFailure struct {
 	message string

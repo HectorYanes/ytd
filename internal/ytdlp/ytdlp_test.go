@@ -93,6 +93,38 @@ func TestParseMergeFormatVariants(t *testing.T) {
 	}
 }
 
+func TestParsePostProcessingVariants(t *testing.T) {
+	cases := map[string]bool{
+		"--embed-metadata":   true,
+		"--add-metadata":     true,
+		"--embed-thumbnail":  true,
+		"--embed-subs":       true,
+		"--embed-chapters":   true,
+		"--fixup force":      true,
+		"--fixup never":      false,
+		"--remux-video mp4":  true,
+		"--recode-video mp4": true,
+		"--extract-audio":    true,
+		"-x":                 true,
+		"--postprocessor-args=-movflags +faststart": true,
+		"--exec echo done":                          true,
+		"--sponsorblock-remove all":                 true,
+		"--convert-thumbnails jpg":                  true,
+		"--parse-metadata %(title)s":                true,
+		"--no-embed-metadata":                       false,
+		"--no-add-metadata":                         false,
+		"# --embed-metadata":                        false,
+		"--merge-output-format mp4":                 false,
+		"--format bv*+ba/b":                         false,
+		"":                                          false,
+	}
+	for text, want := range cases {
+		if got := ParsePostProcessing(text); got != want {
+			t.Errorf("ParsePostProcessing(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
 func TestParseFFmpegLocationVariants(t *testing.T) {
 	cases := map[string]string{
 		"--ffmpeg-location /opt/ffmpeg/bin":    "/opt/ffmpeg/bin",
@@ -842,11 +874,12 @@ func TestManagerRefusesSeparateStreamsWithoutFFmpeg(t *testing.T) {
 	}
 }
 
-func TestManagerKeepsClassicMergeWhenFFmpegExists(t *testing.T) {
+func TestManagerKeepsClassicMergeWhenTheConfigPostProcesses(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.NativeMerge = false
+	manager.UserPostProcessing = true
 	manager.MergeFormat = "mp4"
 
 	var got []string
@@ -864,6 +897,118 @@ func TestManagerKeepsClassicMergeWhenFFmpegExists(t *testing.T) {
 	}
 	if strings.Contains(joined, "--fixup never") {
 		t.Errorf("classic merge must keep the user's config: %v", got)
+	}
+}
+
+func TestManagerTriesGoFirstWhenFFmpegExists(t *testing.T) {
+	outDir := t.TempDir()
+	manager := NewManager(outDir, 1, nil)
+	manager.Prefix = []string{"yt-dlp"}
+	manager.FFmpegPath = "/usr/bin/ffmpeg"
+	manager.NativeMerge = false
+	manager.UserPostProcessing = false
+	manager.MergeFormat = "mp4"
+
+	var commands [][]string
+	manager.Spawn = hybridSpawn(t, outDir, &commands)
+	manager.Merge = func(videoPath, audioPath, outPath string) error {
+		return os.WriteFile(outPath, []byte("merged"), 0o644)
+	}
+
+	manager.Submit(hybridJob())
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done {
+		t.Fatalf("final = %+v", final)
+	}
+	if len(commands) != 2 {
+		t.Fatalf("spawned %d processes, want 2 native stream downloads", len(commands))
+	}
+	for index, id := range []string{"137", "140"} {
+		joined := strings.Join(commands[index], " ")
+		if !strings.Contains(joined, "-f "+id) || !strings.Contains(joined, "--fixup never") {
+			t.Errorf("command %d = %v", index, commands[index])
+		}
+	}
+}
+
+func TestManagerFallsBackToFFmpegWhenTheGoMergeFails(t *testing.T) {
+	outDir := t.TempDir()
+	manager := NewManager(outDir, 1, nil)
+	manager.Prefix = []string{"yt-dlp"}
+	manager.FFmpegPath = "/usr/bin/ffmpeg"
+	manager.NativeMerge = false
+	manager.UserPostProcessing = false
+	manager.MergeFormat = "mp4"
+
+	var commands [][]string
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		commands = append(commands, append([]string{}, cmd...))
+		formatID := ""
+		for index, arg := range cmd {
+			if arg == "-f" && index+1 < len(cmd) {
+				formatID = cmd[index+1]
+			}
+		}
+		if strings.Contains(formatID, "+") {
+			return &fakeProc{reader: strings.NewReader(
+				`[Merger] Merging formats into "` + filepath.Join(outDir, "final.mp4") + `"` + "\n")}, nil
+		}
+		ext := ".mp4"
+		if formatID == "140" {
+			ext = ".m4a"
+		}
+		path := filepath.Join(outDir, "stream-"+formatID+ext)
+		if err := os.WriteFile(path, []byte("stream"), 0o644); err != nil {
+			return nil, err
+		}
+		return &fakeProc{reader: strings.NewReader("[download] Destination: " + path + "\n")}, nil
+	}
+	manager.Merge = func(videoPath, audioPath, outPath string) error {
+		return fmt.Errorf("unsupported layout")
+	}
+
+	manager.Submit(hybridJob())
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done || final.Percent != 100 {
+		t.Fatalf("final = %+v", final)
+	}
+	if len(commands) != 3 {
+		t.Fatalf("spawned %d processes, want 2 streams + 1 classic merge", len(commands))
+	}
+	classic := strings.Join(commands[2], " ")
+	if !strings.Contains(classic, "-f 137+140") || strings.Contains(classic, "--fixup never") {
+		t.Errorf("classic fallback = %v", commands[2])
+	}
+}
+
+func TestManagerMergeFailureWithoutFFmpegStaysAnError(t *testing.T) {
+	outDir := t.TempDir()
+	manager := NewManager(outDir, 1, nil)
+	manager.Prefix = []string{"yt-dlp"}
+	manager.FFmpegPath = ""
+	manager.NativeMerge = false
+	manager.UserPostProcessing = false
+	manager.MergeFormat = "mp4"
+
+	var commands [][]string
+	manager.Spawn = hybridSpawn(t, outDir, &commands)
+	manager.Merge = func(videoPath, audioPath, outPath string) error {
+		return fmt.Errorf("unsupported layout")
+	}
+
+	manager.Submit(hybridJob())
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Error {
+		t.Fatalf("status = %q, want error", final.Status)
+	}
+	if len(commands) != 2 {
+		t.Errorf("spawned %d processes, want only the two stream downloads", len(commands))
 	}
 }
 
