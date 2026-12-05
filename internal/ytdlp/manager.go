@@ -91,6 +91,7 @@ type Manager struct {
 	Merge func(videoPath, audioPath, outPath string) error
 
 	mu          sync.Mutex
+	cookies     string
 	jobs        map[int]*format.Job
 	running     map[int]context.CancelFunc
 	queued      map[int]bool
@@ -188,7 +189,12 @@ func (m *Manager) run(uid int) {
 		}
 	}
 	if err == nil {
-		err = m.download(ctx, uid, job, prefix)
+		m.mu.Lock()
+		outDir := m.OutDir
+		cookies := m.cookies
+		m.mu.Unlock()
+		prefix = withCookies(prefix, cookies)
+		err = m.download(ctx, uid, job, prefix, outDir)
 	}
 
 	m.mu.Lock()
@@ -221,13 +227,37 @@ func (m *Manager) run(uid int) {
 	m.emit(uid)
 }
 
+// SetOutDir changes where subsequent downloads land. The UI calls it when the
+// user edits the output directory in the settings page.
+func (m *Manager) SetOutDir(dir string) {
+	m.mu.Lock()
+	m.OutDir = dir
+	m.mu.Unlock()
+}
+
+// SetCookiesBrowser changes the browser yt-dlp reads cookies from. An empty
+// name leaves the user's config in charge.
+func (m *Manager) SetCookiesBrowser(browser string) {
+	m.mu.Lock()
+	m.cookies = browser
+	m.mu.Unlock()
+}
+
+// CookiesBrowser reports the browser currently configured, for the UI and for
+// tests that assert the setting reached the manager.
+func (m *Manager) CookiesBrowser() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cookies
+}
+
 // download chooses how this row is fetched: the pure-Go merge when ffmpeg is
 // missing (or the user forced it) and the pair is MP4-compatible, the classic
 // yt-dlp merge otherwise.
-func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string) error {
+func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string, outDir string) error {
 	mergeable := job.NativeMP4Merge(m.MergeFormat)
 	if mergeable && (m.NativeMerge || m.FFmpegPath == "") {
-		return m.hybridDownload(ctx, uid, job, prefix)
+		return m.hybridDownload(ctx, uid, job, prefix, outDir)
 	}
 	if job.HasSeparateStreams() && m.FFmpegPath == "" {
 		return fmt.Errorf(
@@ -235,9 +265,9 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 			job.VideoID, job.AudioID, familyOrMP4(m.MergeFormat))
 	}
 
-	cmd := DownloadCommand(prefix, *job, m.OutDir)
+	cmd := DownloadCommand(prefix, *job, outDir)
 	if m.FFmpegPath == "" {
-		cmd = NeutralDownloadCommand(prefix, *job, m.OutDir)
+		cmd = NeutralDownloadCommand(prefix, *job, outDir)
 	}
 	sink := &lineSink{manager: m, uid: uid}
 	return m.execute(ctx, uid, cmd,
@@ -260,7 +290,7 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 
 // hybridDownload fetches the video and the audio as two single-stream runs and
 // merges them in Go, reporting one weighted percent for the pair.
-func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, prefix []string) error {
+func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, prefix []string, outDir string) error {
 	sink := &lineSink{manager: m, uid: uid}
 	weights := mergeWeightsFor(job)
 	var videoPath, audioPath string
@@ -281,7 +311,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 	}()
 
 	alreadyDownloaded := false
-	err := m.execute(ctx, uid, StreamCommand(prefix, *job, m.OutDir, job.VideoID),
+	err := m.execute(ctx, uid, StreamCommand(prefix, *job, outDir, job.VideoID),
 		func(progress Progress) {
 			job.Percent = progress.Percent * weights.video
 			job.Speed = progress.Speed
@@ -313,7 +343,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 	}
 	m.emit(uid)
 
-	err = m.execute(ctx, uid, StreamCommand(prefix, *job, m.OutDir, job.AudioID),
+	err = m.execute(ctx, uid, StreamCommand(prefix, *job, outDir, job.AudioID),
 		func(progress Progress) {
 			job.Percent = weights.video*100 + progress.Percent*weights.audio
 			job.Speed = progress.Speed
