@@ -27,6 +27,7 @@ var (
 	selectionMark  = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
 	borderIdle     = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
 	borderFocus    = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
+	activeTabStyle = lipgloss.NewStyle().Background(lipgloss.Color("15")).Foreground(lipgloss.Color("4")).Bold(true)
 )
 
 const (
@@ -56,6 +57,9 @@ func (m *Model) View() string {
 	}
 	if m.width <= 0 {
 		return ""
+	}
+	if m.page == pageSettings {
+		return m.settingsView()
 	}
 	H, W := m.height, m.width
 
@@ -181,18 +185,43 @@ func (m *Model) View() string {
 // ---------------------------------------------------------------------------
 
 func (m *Model) headerView() string {
-	left := " ytd — yt-dlp queue"
-	right := "out " + m.outdir + " "
-	inner := m.width
-	lw, rw := lipgloss.Width(left), lipgloss.Width(right)
-	if lw+rw+2 > inner {
+	prefix := " ytd  "
+	parts := []string{headerStyle.Render(prefix)}
+	leftWidth := lipgloss.Width(prefix)
+	tabs := []struct {
+		page  page
+		label string
+	}{
+		{pageDownloads, "Descargas"},
+		{pageSettings, "Ajustes"},
+	}
+	for index, tab := range tabs {
+		if index > 0 {
+			parts = append(parts, headerStyle.Render("  "))
+			leftWidth += 2
+		}
+		start := leftWidth
+		if tab.page == m.page {
+			parts = append(parts, activeTabStyle.Render(tab.label))
+		} else {
+			parts = append(parts, headerStyle.Render(tab.label))
+		}
+		leftWidth += lipgloss.Width(tab.label)
+		m.hit.tabs[tab.page] = [2]int{start, leftWidth}
+	}
+
+	right := " out " + m.outdir + " "
+	rw := lipgloss.Width(right)
+	if leftWidth+rw+1 > m.width {
 		right = ""
 		rw = 0
 	}
-	gap := max(1, inner-lw-rw)
-	line := left + strings.Repeat(" ", gap) + right
-	line = padRight(truncate(line, inner), inner)
-	return headerStyle.Render(line)
+	gap := max(1, m.width-leftWidth-rw)
+	line := strings.Join(parts, "") + headerStyle.Render(strings.Repeat(" ", gap))
+	if right != "" {
+		line += headerStyle.Render(right)
+	}
+	return truncateANSI(line, m.width)
 }
 
 func (m *Model) urlBox() []string {
@@ -792,15 +821,34 @@ func cellsOf(line []rune) int {
 }
 
 func (m *Model) footerView() string {
-	tail := "q quit"
+	if m.page == pageSettings {
+		segments := []string{"F1 descargas", "↑↓ mover", "enter editar"}
+		tail := "q salir"
+		switch m.settings.mode {
+		case settingsEditOutDir:
+			segments = []string{"enter aplicar", "esc cancelar"}
+			tail = ""
+		case settingsPickBrowser:
+			segments = []string{"↑↓ mover", "enter elegir", "esc cancelar"}
+			tail = ""
+		}
+		return m.footerLine(segments, tail)
+	}
+	return m.footerLine([]string{
+		"tab pane", "↑↓ move", "enter pick", "← back", "d download", "e edit",
+		"s start", "x cancel", "f filter", "l log", "F2 ajustes",
+	}, "q quit")
+}
+
+// footerLine fits as many segments as the width allows and always keeps tail.
+func (m *Model) footerLine(segments []string, tail string) string {
 	if m.notice != "" {
 		room := max(5, m.width-lipgloss.Width(tail)-3)
 		notice := warnStyle.Render(" " + truncate(m.notice, room))
+		if tail == "" {
+			return truncateANSI(notice, m.width)
+		}
 		return truncateANSI(notice+"  "+footerStyle.Render(tail), m.width)
-	}
-	segments := []string{
-		"tab pane", "↑↓ move", "enter pick", "← back", "d download", "e edit",
-		"s start", "x cancel", "f filter", "l log",
 	}
 	room := m.width - lipgloss.Width(tail) - 3
 	left := ""
@@ -816,7 +864,11 @@ func (m *Model) footerView() string {
 	}
 	line := tail
 	if left != "" {
-		line = left + " · " + tail
+		if tail == "" {
+			line = left
+		} else {
+			line = left + " · " + tail
+		}
 	}
 	line = padRight(truncate(line, m.width), m.width)
 	return footerStyle.Render(line)

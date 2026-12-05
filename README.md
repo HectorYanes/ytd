@@ -106,10 +106,32 @@ output directory. It exits non-zero when yt-dlp is missing; ffmpeg is optional.
 | `f` | filter the explorer (`1080`, `av1`, `opus`, `muxed`…) |
 | `i` / `o` / `h` / `p` | cycle kind, cycle ext, toggle HLS, only sized |
 | `l` | show or hide the log |
+| `F2` / click `Ajustes` | open the settings page |
+| `F1` / click `Descargas` | back to the queue |
 | `q` | quit (`Ctrl+C` works everywhere) |
 
 In the editor: `Tab` switches video/audio, `↑↓` move, `i` reveals incompatible
 streams, `Enter` applies, `Esc` cancels.
+
+In `Ajustes`: `↑↓` choose a setting, `Enter` edits the output folder or opens the
+browser list, `Esc` cancels, `F1` returns to the queue.
+
+## Settings
+
+`Ajustes` holds two values, saved in `settings.json` next to `queue.json`
+(`%LOCALAPPDATA%\ytd\settings.json` on Windows,
+`~/.local/state/ytd/settings.json` on Linux):
+
+- **Carpeta de salida** — where downloads go. `~` expands to your home folder and
+  a relative path resolves against it. `ytd -o DIR` still wins for that run.
+- **Cookies desde** — the browser yt-dlp reads cookies from. The page scans for
+  installed browsers only when you open that option, never at startup. Choosing
+  one passes `--cookies-from-browser <name>` to every yt-dlp call, so age-gated
+  and bot-checked videos work without editing your own yt-dlp config. Choosing
+  `(ninguno)` passes no flag and leaves your config in charge.
+
+The selection is the browser name only (`firefox`, `chrome`, `edge`, …); profiles
+and keyring suffixes stay in your hand, in the yt-dlp config.
 
 ## How it works
 
@@ -121,7 +143,9 @@ streams, `Enter` applies, `Esc` cancels.
   `--paths`. The merge container (`--merge-output-format`) is read from that
   config and drives the compatibility matrix: `mp4` accepts h264/h265/av1 with
   aac/mp3/ac3/eac3/alac, `webm` takes vp8/vp9/av1 with opus/vorbis, and `mkv`
-  takes anything.
+  takes anything. The one exception is the browser chosen in `Ajustes`: while it
+  is set, `--cookies-from-browser` is passed on the command line and therefore
+  overrides a `--cookies-from-browser` in your config.
 - **The merge is usually Go, not ffmpeg.** When the chosen pair is an MP4
   video-only stream (h264, h265 or av1) plus an AAC audio-only stream, ytd
   downloads each with `-f <id>` and remuxes them into a progressive MP4 itself.
@@ -148,8 +172,9 @@ streams, `Enter` applies, `Esc` cancels.
   session cookies are never decrypted and age-gated or bot-checked videos fail
   as if you were logged out. On KDE, Brave encrypts with KWallet, so
   `brave+gnomekeyring` fails and `brave+kwallet` (or just `brave`, which
-  auto-detects) works. Do not drop `--cookies-from-browser`: without cookies
-  those videos cannot be analyzed at all.
+  auto-detects) works. Pick the browser in `Ajustes` to use it without touching
+  your config; do not drop cookies entirely: without them those videos cannot be
+  analyzed at all.
 - **A merge falls back to re-encoding** — one of the two streams is not
   compatible with `--merge-output-format`. The explorer marks those rows and the
   editor flags them; `c` shows only compatible ones.

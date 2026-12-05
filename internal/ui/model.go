@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -31,6 +33,10 @@ type Options struct {
 	Analyze       AnalyzeFunc
 	Seed          []format.Job // pre-analyzed rows, used by tests
 	StatePath     string       // queue file; empty means the per-user default
+	SettingsPath  string       // settings file; empty means the per-user default
+	// DetectBrowsers is swapped out in tests so no test depends on the host's
+	// installed browsers. Nil probes the real filesystem, lazily.
+	DetectBrowsers func() []ytdlp.Browser
 }
 
 var (
@@ -102,6 +108,9 @@ type hitRegions struct {
 	muxed   panelHit
 	url     int
 	filter  int
+	// tabs holds the clickable x range of each top-level tab on the header
+	// line: [page][0] is the first column, [page][1] the one past the end.
+	tabs [2][2]int
 }
 
 // Model is the whole application state.
@@ -163,17 +172,21 @@ type Model struct {
 	analyzeFn AnalyzeFunc
 	initCmds  []tea.Cmd
 	quitting  bool
+
+	// The settings page is its own top-level tab; its state lives here so the
+	// queue keeps running while it is open.
+	page           page
+	settingsPath   string
+	cookiesBrowser string
+	// cookiesMu guards cookiesBrowser against the analysis goroutine reading it
+	// while the settings page changes it.
+	cookiesMu      sync.RWMutex
+	detectBrowsers func() []ytdlp.Browser
+	settings       settingsState
 }
 
 // New builds the model; Init returns the commands it queues.
 func New(options Options) *Model {
-	if options.OutDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "."
-		}
-		options.OutDir = home + "/Downloads"
-	}
 	if options.MaxConcurrent < 1 {
 		options.MaxConcurrent = 1
 	}
@@ -181,11 +194,29 @@ func New(options Options) *Model {
 	if mergeFormat == "" {
 		mergeFormat = ytdlp.DetectUserMergeFormat()
 	}
-	analyze := options.Analyze
-	if analyze == nil {
-		analyze = func(ctx context.Context, url string, flat bool) (ytdlp.AnalyzeResult, error) {
-			return ytdlp.Analyze(ctx, url, flat, 180*time.Second)
+
+	settingsPath := options.SettingsPath
+	if settingsPath == "" {
+		if path, err := store.SettingsPath(); err == nil {
+			settingsPath = path
 		}
+	}
+	saved, settingsWarning := store.LoadSettings(settingsPath)
+
+	outdir := options.OutDir
+	if outdir == "" {
+		outdir = saved.OutDir
+	}
+	if outdir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = "."
+		}
+		outdir = filepath.Join(home, "Downloads")
+	}
+	detectBrowsers := options.DetectBrowsers
+	if detectBrowsers == nil {
+		detectBrowsers = ytdlp.DetectBrowsers
 	}
 
 	urlInput := textinput.New()
@@ -197,23 +228,35 @@ func New(options Options) *Model {
 	filterInput.Prompt = "/ "
 
 	m := &Model{
-		outdir:        options.OutDir,
-		mergeFormat:   mergeFormat,
-		maxConcurrent: options.MaxConcurrent,
-		ffmpeg:        ytdlp.DetectFFmpeg(),
-		nativeMerge:   ytdlp.NativeMergeEnabled(),
-		ytdlpOrigin:   "",
-		jsRuntime:     ytdlp.DenoRuntime(ytdlp.RuntimeDirs()),
-		width:         100,
-		height:        32,
-		urlInput:      urlInput,
-		filterInput:   filterInput,
-		showLog:       true,
-		hideHLS:       false,
-		updates:       make(chan format.Job, 256),
-		logs:          make(chan managerLog, 256),
-		pending:       map[int]bool{},
-		analyzeFn:     analyze,
+		outdir:         outdir,
+		mergeFormat:    mergeFormat,
+		maxConcurrent:  options.MaxConcurrent,
+		ffmpeg:         ytdlp.DetectFFmpeg(),
+		nativeMerge:    ytdlp.NativeMergeEnabled(),
+		ytdlpOrigin:    "",
+		jsRuntime:      ytdlp.DenoRuntime(ytdlp.RuntimeDirs()),
+		width:          100,
+		height:         32,
+		urlInput:       urlInput,
+		filterInput:    filterInput,
+		showLog:        true,
+		hideHLS:        false,
+		updates:        make(chan format.Job, 256),
+		logs:           make(chan managerLog, 256),
+		pending:        map[int]bool{},
+		settingsPath:   settingsPath,
+		cookiesBrowser: saved.CookiesBrowser,
+		detectBrowsers: detectBrowsers,
+		settings:       newSettingsState(outdir),
+	}
+	if options.Analyze == nil {
+		// Read the browser on every call: the settings page can change it while
+		// the app is running, and the next analysis must honor the new value.
+		m.analyzeFn = func(ctx context.Context, url string, flat bool) (ytdlp.AnalyzeResult, error) {
+			return ytdlp.AnalyzeWith(ctx, url, flat, 180*time.Second, m.cookiesSnapshot())
+		}
+	} else {
+		m.analyzeFn = options.Analyze
 	}
 
 	statePath := options.StatePath
@@ -256,6 +299,7 @@ func New(options Options) *Model {
 	}
 	m.manager.MergeFormat = m.mergeFormat
 	m.manager.FFmpegPath = m.ffmpeg
+	m.manager.SetCookiesBrowser(m.cookiesBrowser)
 	if options.Spawn != nil {
 		m.manager.Spawn = options.Spawn
 	}
@@ -280,6 +324,9 @@ func New(options Options) *Model {
 	}
 	if m.jsRuntime == "" {
 		m.writeLog("warn", "No deno runtime found: YouTube will not list formats. Run ytd --update to install it.")
+	}
+	if settingsWarning != "" {
+		m.writeLog("warn", settingsWarning)
 	}
 	if m.store != nil {
 		if restored.Warning != "" {
@@ -423,6 +470,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = typed.Width, typed.Height
 		m.urlInput.Width = max(20, typed.Width-6)
 		m.filterInput.Width = max(20, typed.Width-30)
+		m.settings.outdirInput.Width = max(20, typed.Width-8)
 		return m, nil
 
 	case managerMsg:
@@ -609,6 +657,16 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if m.editor != nil {
 		return m.handleEditorKey(msg)
 	}
+	if m.page == pageSettings {
+		return m.handleSettingsKey(msg)
+	}
+	switch msg.String() {
+	case "f2", "alt+2":
+		m.openPage(pageSettings)
+		return nil
+	case "f1", "alt+1":
+		return nil
+	}
 	switch m.area {
 	case areaURL:
 		switch msg.String() {
@@ -672,6 +730,18 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		}
 	}
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return nil
+	}
+	if msg.Y == 0 {
+		for _, target := range []page{pageDownloads, pageSettings} {
+			region := m.hit.tabs[target]
+			if region[1] > region[0] && msg.X >= region[0] && msg.X < region[1] {
+				m.openPage(target)
+				return nil
+			}
+		}
+	}
+	if m.page == pageSettings {
 		return nil
 	}
 	switch {
