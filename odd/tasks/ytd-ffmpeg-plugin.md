@@ -1,7 +1,7 @@
 # ytd — Complementos: ffmpeg opcional
 
 Objective: add a `Complementos` section to `Ajustes` where ffmpeg can be
-downloaded on demand from the official gyan build, keeping the `.exe` slim and
+downloaded on demand as a portable build ytd owns, keeping the `.exe` slim and
 the mandatory download minimal.
 Branch: `feat/hybrid-remux` (continues PR #2). Delivery: `single-pr`.
 Test runner: `go test ./...`
@@ -14,12 +14,15 @@ Test runner: `go test ./...`
 - **S2**. Ajustes shows a `Complementos` section with an `ffmpeg` row and its
   state: not installed, downloading, or installed with its origin (managed,
   PATH, yt-dlp config, or beside the executable).
-- **S3**. `Enter` on a missing ffmpeg downloads the official gyan essentials
-  archive (`ffmpeg-release-essentials.7z`, about 37 MB), verifies gyan's
-  published SHA-256, and extracts `ffmpeg.exe` and `ffprobe.exe` into the
-  managed bin directory using `.part` files and atomic renames. Progress is
-  reported in the log. `Esc` cancels; a failed install leaves no partial files
-  and shows a notice.
+- **S3**. `Enter` on a missing ffmpeg downloads a portable build for this
+  platform, verifies the checksum the build publishes, and extracts `ffmpeg` and
+  `ffprobe` into the managed bin directory using `.part` files and atomic
+  renames. Windows uses gyan's essentials archive
+  (`ffmpeg-release-essentials.7z`, about 37 MB) with its plain SHA-256; Linux
+  uses BtbN's static tarball (`ffmpeg-master-latest-linux64-gpl.tar.xz`, about
+  65 MB, or the arm64 build) with its `checksums.sha256`. Progress is reported in
+  the log. `Esc` cancels; a failed install leaves no partial files and shows a
+  notice.
 - **S4**. ffmpeg resolution order: `YTD_FFMPEG`, PATH, the user's
   `--ffmpeg-location`, the managed copy, then a copy beside the executable.
   `ytd --check` reports the origin.
@@ -31,17 +34,22 @@ Test runner: `go test ./...`
   yt-dlp config or beside the executable are never touched.
 - **S7**. `ytd --update` keeps managing yt-dlp and deno only. ffmpeg is never
   downloaded unless the user asks in Ajustes, and startup downloads nothing.
-- **S8**. Windows is the install target (gyan's build is a Windows binary). On
-  other platforms the row says it is unavailable and offers no download.
+- **S8**. Windows (amd64) and Linux (amd64/arm64) download a portable build.
+  macOS, Windows arm64 and unsupported architectures offer no download and say
+  to install ffmpeg with the package manager.
 - **S9**. No regression: existing keys and tests stay green, and the queue and
   settings file formats do not change.
 
 ## Assumptions
 
-- The archive checksum is fetched from gyan at install time, like yt-dlp's and
-  deno's, instead of pinning a hash in the source.
-- `ffprobe.exe` is extracted too: it comes in the same archive and yt-dlp
-  expects it next to ffmpeg.
+- The archive checksum is fetched at install time, like yt-dlp's and deno's,
+  instead of pinning a hash in the source. gyan publishes a bare hash; BtbN
+  publishes a `<hash>  <name>` list, so the installer picks the matching line.
+- BtbN's `latest` tag is a rolling release: the archive name is stable and the
+  checksum is fetched fresh on every install, so a changed upstream archive
+  fails closed.
+- `ffprobe` is extracted too: it comes in the same archive and yt-dlp expects it
+  next to ffmpeg.
 - Progress is a log line plus the row state, not a byte-level progress bar.
 
 ## Tasks
@@ -51,6 +59,7 @@ Test runner: `go test ./...`
 | T1 | S3, S4 | inline | done | 109348e |
 | T2 | S2, S5, S6, S8 | inline | done | 463c4b6 |
 | T3 | S7, S9 | inline | done | 463c4b6 |
+| T4 | S3, S8 (revised) | inline | done | pending |
 
 ## Log
 
@@ -77,3 +86,19 @@ Test runner: `go test ./...`
   build` for linux/windows amd64+arm64. `ytd --check` prints
   `ffmpeg PATH (/usr/bin/ffmpeg)`. Windows `.exe` grew from ~10 MB to 11.1 MB.
   The 7z fixture is 230 bytes and native `7z` regenerates it.
+- **L5** (2026-12-06). User correction, verbatim: "Aver, estas confundiendo las
+  cosas, lo q quiero es q ytd maneje la descarga de ffmpeg si no lo tiene
+  instalado, hagamos un curl al 7z y no lo instalamos global, sino la version
+  portable para q ytd la use". The Windows-only gate was the mistake: ytd should
+  fetch its own portable copy on every platform it supports.
+- **L6** (2026-12-06). Reworked. `ffmpegAsset` now returns a per-platform
+  `ffmpegSource`: Windows amd64 → gyan `.7z` + plain SHA-256; Linux amd64/arm64
+  → BtbN `ffmpeg-master-latest-<arch>-gpl.tar.xz` + `checksums.sha256`. Added
+  `extractTarXzBuild` (stdlib `archive/tar` + `ulikunitz/xz`, already an
+  indirect dependency) and `extractSevenZipBuild`. `FFmpegInstallAvailable` and
+  `FFmpegInstallSize` drive the Ajustes row and the install gate; macOS and
+  Windows arm64 now say "install with your package manager" instead of a
+  misleading "not available". Tests cover both extractors and both checksum
+  shapes with synthetic archives. Verified BtbN's published asset names/sizes
+  and its `bin/ffmpeg`, `bin/ffprobe` layout from its build script. The real
+  65 MB Linux download was not run yet.

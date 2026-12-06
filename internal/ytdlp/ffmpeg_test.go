@@ -1,6 +1,8 @@
 package ytdlp
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -11,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ulikunitz/xz"
 )
 
 func TestResolveFFmpegOrder(t *testing.T) {
@@ -69,7 +73,7 @@ func TestResolveFFmpegOrder(t *testing.T) {
 func TestExtractSevenZipEntry(t *testing.T) {
 	archive := filepath.Join("testdata", "ffmpeg-fixture.7z")
 	dest := filepath.Join(t.TempDir(), "ffmpeg")
-	if err := extractSevenZipEntry(archive, ffmpegArchiveEntry, dest); err != nil {
+	if err := extractSevenZipEntry(archive, "/bin/ffmpeg.exe", dest); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dest)
@@ -111,8 +115,13 @@ func TestInstallFFmpegFromVerifiesAndExtracts(t *testing.T) {
 
 	dir := t.TempDir()
 	var logs []string
-	err := installFFmpegFrom(context.Background(), server.Client(), dir,
-		server.URL+"/ffmpeg.7z", server.URL+"/ffmpeg.7z.sha256",
+	src := ffmpegSource{
+		archiveURL: server.URL + "/ffmpeg.7z",
+		sumURL:     server.URL + "/ffmpeg.7z.sha256",
+		sizeLabel:  "about 1 KB",
+		extract:    extractSevenZipBuild,
+	}
+	err := installFFmpegFrom(context.Background(), server.Client(), dir, src,
 		func(line string) { logs = append(logs, line) })
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +143,7 @@ func TestInstallFFmpegFromVerifiesAndExtracts(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "ffmpeg-essentials.7z.part")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "ffmpeg-download.part")); !os.IsNotExist(err) {
 		t.Error("the downloaded archive should be cleaned up")
 	}
 }
@@ -155,13 +164,144 @@ func TestInstallFFmpegFromRejectsBadChecksum(t *testing.T) {
 	defer server.Close()
 
 	dir := t.TempDir()
-	err := installFFmpegFrom(context.Background(), server.Client(), dir,
-		server.URL+"/ffmpeg.7z", server.URL+"/ffmpeg.7z.sha256", nil)
+	src := ffmpegSource{
+		archiveURL: server.URL + "/ffmpeg.7z",
+		sumURL:     server.URL + "/ffmpeg.7z.sha256",
+		sizeLabel:  "about 1 KB",
+		extract:    extractSevenZipBuild,
+	}
+	err := installFFmpegFrom(context.Background(), server.Client(), dir, src, nil)
 	if !errors.Is(err, ErrChecksum) {
 		t.Fatalf("error = %v, want ErrChecksum", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, FFmpegName())); !os.IsNotExist(statErr) {
 		t.Error("a bad checksum must not leave a binary")
+	}
+}
+
+// tarXzFixture builds a small `.tar.xz` that mirrors BtbN's layout: a versioned
+// top directory with `bin/ffmpeg` and `bin/ffprobe`.
+func tarXzFixture(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	compressor, err := xz.NewWriter(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := tar.NewWriter(compressor)
+	for name, body := range files {
+		header := &tar.Header{
+			Name:     name,
+			Mode:     0o755,
+			Size:     int64(len(body)),
+			Typeflag: tar.TypeReg,
+		}
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressor.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestExtractTarXzBuild(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "ffmpeg.tar.xz")
+	data := tarXzFixture(t, map[string]string{
+		"ffmpeg-master-latest-linux64-gpl/bin/ffmpeg":  "linux-ffmpeg",
+		"ffmpeg-master-latest-linux64-gpl/bin/ffprobe": "linux-ffprobe",
+		"ffmpeg-master-latest-linux64-gpl/bin/ffplay":  "ignored",
+	})
+	if err := os.WriteFile(archive, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := extractTarXzBuild(archive, dir); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		FFmpegName():  "linux-ffmpeg",
+		FFprobeName(): "linux-ffprobe",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if string(got) != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestInstallFFmpegFromTarXz(t *testing.T) {
+	const name = "ffmpeg-master-latest-linux64-gpl.tar.xz"
+	archive := tarXzFixture(t, map[string]string{
+		"ffmpeg-master-latest-linux64-gpl/bin/ffmpeg":  "linux-ffmpeg",
+		"ffmpeg-master-latest-linux64-gpl/bin/ffprobe": "linux-ffprobe",
+	})
+	sum := sha256.Sum256(archive)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/" + name:
+			w.Write(archive)
+		case "/checksums.sha256":
+			fmt.Fprintf(w, "%x  %s\n", sum, name)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	src := ffmpegSource{
+		archiveURL: server.URL + "/" + name,
+		sumURL:     server.URL + "/checksums.sha256",
+		sumName:    name,
+		sizeLabel:  "about 1 KB",
+		extract:    extractTarXzBuild,
+	}
+	if err := installFFmpegFrom(context.Background(), server.Client(), dir, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		FFmpegName():  "linux-ffmpeg",
+		FFprobeName(): "linux-ffprobe",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if string(got) != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestFFmpegAssetMatchesThePlatform(t *testing.T) {
+	src, err := ffmpegAsset()
+	if !FFmpegInstallAvailable() {
+		if err == nil {
+			t.Fatal("available should mean ffmpegAsset returned a source")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.archiveURL == "" || src.sumURL == "" || src.sizeLabel == "" || src.extract == nil {
+		t.Errorf("incomplete source: %+v", src)
+	}
+	if src.sumName != "" && !strings.HasSuffix(src.archiveURL, src.sumName) {
+		t.Errorf("sumName %q does not match archive %q", src.sumName, src.archiveURL)
 	}
 }
 

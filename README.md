@@ -146,14 +146,22 @@ postprocessing.
 - **Windows**: `Enter` downloads the official gyan essentials archive
   (`ffmpeg-release-essentials.7z`, about 37 MB), verifies the SHA-256 gyan
   publishes, and extracts `ffmpeg.exe` and `ffprobe.exe` into
-  `%LOCALAPPDATA%\ytd\bin`. `Esc` cancels; `d` removes that managed copy only,
-  never one from `PATH`, your yt-dlp config, or beside `ytd.exe`.
-- **Linux/macOS**: install ffmpeg with your package manager. The row reports
-  whichever copy ytd finds, in this order: `YTD_FFMPEG`, `PATH`, the
-  `--ffmpeg-location` in your yt-dlp config, the managed copy, then a copy
-  beside the executable. `ytd --check` prints the same origin.
+  `%LOCALAPPDATA%\ytd\bin`.
+- **Linux**: `Enter` downloads BtbN's static build
+  (`ffmpeg-master-latest-linux64-gpl.tar.xz`, about 65 MB, or the arm64 build),
+  verifies the `checksums.sha256` BtbN publishes, and extracts `ffmpeg` and
+  `ffprobe` into `~/.cache/ytd/bin`.
+- **macOS**: install ffmpeg with your package manager; there is no portable
+  build ytd can fetch.
 
-ffmpeg is GPLv3 and is downloaded from `gyan.dev`, not bundled with ytd.
+`Esc` cancels a download; `d` removes the managed copy only, never one from
+`PATH`, your yt-dlp config, or beside the executable. The row reports whichever
+copy ytd finds, in this order: `YTD_FFMPEG`, `PATH`, the `--ffmpeg-location` in
+your yt-dlp config, the managed copy, then a copy beside the executable.
+`ytd --check` prints the same origin.
+
+ffmpeg is GPLv3 and is downloaded from `gyan.dev` (Windows) or BtbN's GitHub
+builds (Linux), never bundled with ytd.
 
 ## How it works
 

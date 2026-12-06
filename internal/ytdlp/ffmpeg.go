@@ -1,6 +1,7 @@
 package ytdlp
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -13,24 +14,32 @@ import (
 	"strings"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/ulikunitz/xz"
 )
 
 // FFmpegName and FFprobeName are the file names of the managed binaries.
 func FFmpegName() string  { return "ffmpeg" + ExeSuffix() }
 func FFprobeName() string { return "ffprobe" + ExeSuffix() }
 
-// ffmpegBaseURL is gyan's rolling "release" build directory. The archive name
-// carries no version, so the checksum is fetched fresh and verified on every
-// install; a changed upstream archive fails closed instead of installing
-// something else.
-const ffmpegBaseURL = "https://www.gyan.dev/ffmpeg/builds/"
-
-// The archive always holds a Windows build, so the entries end in `.exe` even
-// when the extractor runs on another platform (the tests do that).
 const (
-	ffmpegArchiveEntry  = "/bin/ffmpeg.exe"
-	ffprobeArchiveEntry = "/bin/ffprobe.exe"
+	// gyan's rolling "release" build: a Windows essentials archive plus a
+	// checksum file that holds the bare hash.
+	gyanBaseURL = "https://www.gyan.dev/ffmpeg/builds/"
+	// BtbN's rolling "latest" release: static Linux builds and a shared
+	// `<hash>  <name>` checksum list. It has no macOS builds.
+	btbnBaseURL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
 )
+
+// ffmpegSource is one portable build ytd can download on this platform.
+type ffmpegSource struct {
+	archiveURL string
+	sumURL     string
+	// sumName is the asset name to look up in a `<hash>  <name>` checksum
+	// list. Empty means the checksum file holds the bare hash (gyan's shape).
+	sumName   string
+	sizeLabel string
+	extract   func(archive, dir string) error
+}
 
 // FFmpegResolution says which ffmpeg ytd will use and where it came from.
 type FFmpegResolution struct {
@@ -104,12 +113,28 @@ func HasManagedFFmpeg() bool {
 	return isFile(filepath.Join(dir, FFmpegName()))
 }
 
-// InstallFFmpeg downloads the official gyan essentials archive, verifies its
-// published SHA-256 and extracts ffmpeg and ffprobe into the managed bin
-// directory. It is a Windows-only convenience: gyan's build is a Windows
-// binary, and other platforms install ffmpeg through their package manager.
+// FFmpegInstallAvailable reports whether ytd can download a portable ffmpeg for
+// this platform.
+func FFmpegInstallAvailable() bool {
+	_, err := ffmpegAsset()
+	return err == nil
+}
+
+// FFmpegInstallSize is the human label of this platform's download, for the
+// Ajustes row.
+func FFmpegInstallSize() string {
+	src, err := ffmpegAsset()
+	if err != nil {
+		return ""
+	}
+	return src.sizeLabel
+}
+
+// InstallFFmpeg downloads a portable ffmpeg for this platform, verifies the
+// checksum the build publishes and extracts ffmpeg and ffprobe into the managed
+// bin directory. Nothing is installed system-wide: the copy belongs to ytd.
 func InstallFFmpeg(ctx context.Context, client *http.Client, logf func(string)) error {
-	archiveURL, sumURL, err := ffmpegAsset()
+	src, err := ffmpegAsset()
 	if err != nil {
 		return err
 	}
@@ -117,24 +142,51 @@ func InstallFFmpeg(ctx context.Context, client *http.Client, logf func(string)) 
 	if err != nil {
 		return err
 	}
-	return installFFmpegFrom(ctx, client, dir, archiveURL, sumURL, logf)
+	return installFFmpegFrom(ctx, client, dir, src, logf)
 }
 
-func ffmpegAsset() (archiveURL, sumURL string, err error) {
-	if runtime.GOOS != "windows" {
-		return "", "", fmt.Errorf("ffmpeg install is only available on Windows")
+// ffmpegAsset picks the portable build for the current platform.
+func ffmpegAsset() (ffmpegSource, error) {
+	switch runtime.GOOS {
+	case "windows":
+		if runtime.GOARCH != "amd64" {
+			return ffmpegSource{}, fmt.Errorf("ffmpeg: no portable build for windows/%s", runtime.GOARCH)
+		}
+		return ffmpegSource{
+			archiveURL: gyanBaseURL + "ffmpeg-release-essentials.7z",
+			sumURL:     gyanBaseURL + "ffmpeg-release-essentials.7z.sha256",
+			sizeLabel:  "37 MB",
+			extract:    extractSevenZipBuild,
+		}, nil
+	case "linux":
+		var arch, size string
+		switch runtime.GOARCH {
+		case "amd64":
+			arch, size = "linux64", "65 MB"
+		case "arm64":
+			arch, size = "linuxarm64", "55 MB"
+		default:
+			return ffmpegSource{}, fmt.Errorf("ffmpeg: no portable build for linux/%s", runtime.GOARCH)
+		}
+		name := "ffmpeg-master-latest-" + arch + "-gpl.tar.xz"
+		return ffmpegSource{
+			archiveURL: btbnBaseURL + name,
+			sumURL:     btbnBaseURL + "checksums.sha256",
+			sumName:    name,
+			sizeLabel:  size,
+			extract:    extractTarXzBuild,
+		}, nil
+	default:
+		return ffmpegSource{}, fmt.Errorf(
+			"ffmpeg: no portable build for %s/%s; install it with your package manager",
+			runtime.GOOS, runtime.GOARCH)
 	}
-	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
-		return "", "", fmt.Errorf("ffmpeg: unsupported architecture %s", runtime.GOARCH)
-	}
-	return ffmpegBaseURL + "ffmpeg-release-essentials.7z",
-		ffmpegBaseURL + "ffmpeg-release-essentials.7z.sha256", nil
 }
 
 // installFFmpegFrom is the part of InstallFFmpeg that does not depend on the
 // platform, so the tests can point it at a local archive and a scratch dir.
 func installFFmpegFrom(ctx context.Context, client *http.Client, dir string,
-	archiveURL, sumURL string, logf func(string)) error {
+	src ffmpegSource, logf func(string)) error {
 	if logf == nil {
 		logf = func(string) {}
 	}
@@ -143,15 +195,15 @@ func installFFmpegFrom(ctx context.Context, client *http.Client, dir string,
 	}
 
 	client = orDefaultClient(client)
-	expected, err := fetchPlainHash(ctx, client, sumURL)
+	expected, err := src.checksum(ctx, client)
 	if err != nil {
 		return fmt.Errorf("ffmpeg checksum: %w", err)
 	}
 
-	archive := filepath.Join(dir, "ffmpeg-essentials.7z.part")
+	archive := filepath.Join(dir, "ffmpeg-download.part")
 	defer os.Remove(archive)
-	logf("downloading ffmpeg (about 37 MB)")
-	if err := downloadTo(ctx, client, archiveURL, archive); err != nil {
+	logf("downloading ffmpeg (about " + src.sizeLabel + ")")
+	if err := downloadTo(ctx, client, src.archiveURL, archive); err != nil {
 		return fmt.Errorf("ffmpeg download: %w", err)
 	}
 	if err := verifyFile(archive, expected); err != nil {
@@ -159,19 +211,99 @@ func installFFmpegFrom(ctx context.Context, client *http.Client, dir string,
 	}
 
 	logf("extracting ffmpeg (this takes a few seconds)")
+	return src.extract(archive, dir)
+}
+
+func (s ffmpegSource) checksum(ctx context.Context, client *http.Client) (string, error) {
+	if s.sumName == "" {
+		return fetchPlainHash(ctx, client, s.sumURL)
+	}
+	return fetchChecksum(ctx, client, s.sumURL, s.sumName)
+}
+
+// extractSevenZipBuild pulls ffmpeg.exe and ffprobe.exe out of gyan's archive.
+func extractSevenZipBuild(archive, dir string) error {
 	for _, item := range []struct{ entry, name string }{
-		{ffmpegArchiveEntry, FFmpegName()},
-		{ffprobeArchiveEntry, FFprobeName()},
+		{"/bin/ffmpeg.exe", FFmpegName()},
+		{"/bin/ffprobe.exe", FFprobeName()},
 	} {
 		dest := filepath.Join(dir, item.name)
 		if err := extractSevenZipEntry(archive, item.entry, dest); err != nil {
-			return fmt.Errorf("ffmpeg: %w", err)
+			return err
 		}
 		if err := os.Chmod(dest, 0o755); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// extractTarXzBuild pulls ffmpeg and ffprobe out of BtbN's static Linux
+// tarball. The archive holds a versioned top directory, so entries are matched
+// by their trailing path.
+func extractTarXzBuild(archive, dir string) error {
+	file, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	decompressed, err := xz.NewReader(file)
+	if err != nil {
+		return err
+	}
+	reader := tar.NewReader(decompressed)
+	installed := map[string]bool{}
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+			continue
+		}
+		var name string
+		switch {
+		case strings.HasSuffix(header.Name, "/bin/ffmpeg"):
+			name = FFmpegName()
+		case strings.HasSuffix(header.Name, "/bin/ffprobe"):
+			name = FFprobeName()
+		default:
+			continue
+		}
+		if installed[name] {
+			continue
+		}
+		if err := writeExecutable(reader, filepath.Join(dir, name)); err != nil {
+			return err
+		}
+		installed[name] = true
+		if len(installed) == 2 {
+			return nil
+		}
+	}
+	return fmt.Errorf("ffmpeg: ffmpeg and ffprobe not found in %s", archive)
+}
+
+// writeExecutable streams reader into dest through a `.part` file.
+func writeExecutable(reader io.Reader, dest string) error {
+	part := dest + ".part"
+	target, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(target, reader)
+	closeErr := target.Close()
+	if copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		os.Remove(part)
+		return copyErr
+	}
+	return os.Rename(part, dest)
 }
 
 // RemoveManagedFFmpeg deletes only the managed ffmpeg and ffprobe copies.

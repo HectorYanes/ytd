@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -284,15 +283,15 @@ func (m *Model) ffmpegPluginValue() string {
 	if m.ffmpegOrigin != "" {
 		return "instalado · " + m.ffmpegOrigin
 	}
-	if runtime.GOOS != "windows" {
-		return "no disponible en esta plataforma (solo Windows)"
+	if !ytdlp.FFmpegInstallAvailable() {
+		return "no instalado — instalalo con tu gestor de paquetes"
 	}
-	return "no instalado — descarga opcional (~37 MB)"
+	return "no instalado — descarga opcional (~" + ytdlp.FFmpegInstallSize() + ")"
 }
 
-// startFFmpegInstall downloads ffmpeg on demand. It refuses when one is already
-// available, when a download is running, and on platforms gyan does not build
-// for.
+// startFFmpegInstall downloads a portable ffmpeg on demand. It refuses when one
+// is already available, when a download is running, and on platforms ytd has no
+// build for.
 func (m *Model) startFFmpegInstall() tea.Cmd {
 	if m.ffmpegInstalling {
 		m.notify("ffmpeg ya se está descargando…")
@@ -302,14 +301,14 @@ func (m *Model) startFFmpegInstall() tea.Cmd {
 		m.notify("ffmpeg ya está disponible (" + m.ffmpegOrigin + ").")
 		return nil
 	}
-	if runtime.GOOS != "windows" {
-		m.notify("La descarga de ffmpeg solo está disponible en Windows.")
+	if !ytdlp.FFmpegInstallAvailable() {
+		m.notify("Acá no hay una copia portable para descargar; instalá ffmpeg con tu gestor de paquetes.")
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.installCancel = cancel
 	m.ffmpegInstalling = true
-	m.writeLog("dim", "descargando ffmpeg desde gyan.dev (~37 MB)…")
+	m.writeLog("dim", "descargando ffmpeg (~"+ytdlp.FFmpegInstallSize()+")…")
 	return m.installFFmpegCmd(ctx)
 }
 

@@ -3,9 +3,10 @@ package ui
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"ytd/internal/ytdlp"
 )
 
 func TestSettingsShowsThePluginsRow(t *testing.T) {
@@ -53,9 +54,9 @@ func TestApplyFFmpegUpdatesModelAndManager(t *testing.T) {
 	}
 }
 
-func TestInstallRefusesOffWindows(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("this checks the non-Windows path")
+func TestInstallStartsOnASupportedPlatform(t *testing.T) {
+	if !ytdlp.FFmpegInstallAvailable() {
+		t.Skip("no portable ffmpeg build on this platform")
 	}
 	model := newModel(t, Options{})
 	model.ffmpeg = ""
@@ -63,14 +64,30 @@ func TestInstallRefusesOffWindows(t *testing.T) {
 
 	cmd := model.startFFmpegInstall()
 
-	if cmd != nil {
-		t.Error("install should not start off Windows")
+	if cmd == nil {
+		t.Fatal("install should start")
 	}
+	if !model.ffmpegInstalling {
+		t.Error("install state should be on")
+	}
+	model.cancelFFmpegInstall()
 	if model.ffmpegInstalling {
-		t.Error("install state should stay off")
+		t.Error("cancel should clear the install state")
 	}
-	if !strings.Contains(model.notice, "Windows") {
-		t.Errorf("notice = %q, want it to explain the platform", model.notice)
+}
+
+func TestPluginValueNamesTheDownloadSize(t *testing.T) {
+	if !ytdlp.FFmpegInstallAvailable() {
+		t.Skip("no portable ffmpeg build on this platform")
+	}
+	model := newModel(t, Options{})
+	model.ffmpeg = ""
+	model.ffmpegOrigin = ""
+
+	got := model.ffmpegPluginValue()
+
+	if !strings.Contains(got, "no instalado") || !strings.Contains(got, ytdlp.FFmpegInstallSize()) {
+		t.Errorf("value = %q, want the download size %q", got, ytdlp.FFmpegInstallSize())
 	}
 }
 
