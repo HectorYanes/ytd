@@ -35,6 +35,10 @@ func TestManagerChatterReachesTheLog(t *testing.T) {
 		"[Merger] Merging formats into \"/out/a.mp4\"",
 	)})
 
+	// The manager resolves yt-dlp before spawning; a CI runner has none, so
+	// Resolve fails, the job never reaches the fake spawn and the log channel
+	// stays empty. Pin the prefix the spawn replaces.
+	model.manager.Prefix = []string{"yt-dlp"}
 	model.manager.Submit(*format.NewJob(1, "https://example.test/a"))
 	model.manager.Wait()
 
