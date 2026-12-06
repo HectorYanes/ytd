@@ -189,6 +189,10 @@ func (m *Model) editorView() string {
 			note = warnStyle.Render("⚠ " + problem + " — ffmpeg will re-encode")
 		}
 	}
+	if m.ffmpeg == "" &&
+		format.SelectionNeedsFFmpeg(ed.selectedVideo(), ed.selectedAudio(), ed.merge) {
+		note = warnStyle.Render("⚠ " + m.missingFFmpegHint(ed.merge))
+	}
 	lines = append(lines, "", note)
 	if video := ed.selectedVideo(); video != nil && video.Kind == format.Muxed {
 		lines = append(lines, dimStyle.Render("muxed stream — audio comes inside the video file"))

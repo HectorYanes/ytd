@@ -348,13 +348,23 @@ func New(options Options) *Model {
 		}
 		if len(restored.Resume) > 0 {
 			resumable := make([]format.Job, 0, len(restored.Resume))
+			blocked := 0
 			for _, uid := range restored.Resume {
-				if job := m.jobByUID(uid); job != nil {
-					resumable = append(resumable, *job)
+				job := m.jobByUID(uid)
+				if job == nil {
+					continue
 				}
+				if m.needsFFmpeg(job) {
+					blocked++
+					continue
+				}
+				resumable = append(resumable, *job)
 			}
 			if queued := m.manager.Submit(resumable...); queued > 0 {
 				m.writeLog("dim", fmt.Sprintf("resuming %d download(s)", queued))
+			}
+			if blocked > 0 {
+				m.writeLog("warn", fmt.Sprintf("%d resume(s) need ffmpeg (Ajustes → Complementos); not started.", blocked))
 			}
 		}
 	}
@@ -1169,6 +1179,10 @@ func (m *Model) download() tea.Cmd {
 		return nil
 	}
 	m.ensureSelection(job)
+	if m.needsFFmpeg(job) {
+		m.blockOnMissingFFmpeg()
+		return nil
+	}
 	if m.manager.Submit(*job) > 0 {
 		m.showLog = true
 		m.writeLog("dim", "queued "+job.Label(50))
@@ -1178,16 +1192,28 @@ func (m *Model) download() tea.Cmd {
 
 func (m *Model) startAll() tea.Cmd {
 	var pending []format.Job
+	blocked := 0
 	for _, job := range m.jobs {
 		switch job.Status {
 		case format.Loaded, format.Error, format.Cancelled:
 			m.ensureSelection(&job)
+			if m.needsFFmpeg(&job) {
+				blocked++
+				continue
+			}
 			pending = append(pending, job)
 		}
 	}
 	if len(pending) == 0 {
+		if blocked > 0 {
+			m.blockOnMissingFFmpeg()
+			return nil
+		}
 		m.notify("Nothing pending.")
 		return nil
+	}
+	if blocked > 0 {
+		m.writeLog("warn", fmt.Sprintf("%d fila(s) WebM/MKV se omitieron: necesitan ffmpeg (Ajustes → Complementos).", blocked))
 	}
 	added := m.manager.Submit(pending...)
 	m.showLog = true
@@ -1211,6 +1237,35 @@ func (m *Model) defaultSelection(formats []format.Fmt) (string, string) {
 		return format.DefaultMP4Selection(formats)
 	}
 	return format.DefaultSelection(formats, "")
+}
+
+// needsFFmpeg reports whether this row needs ffmpeg to merge its separate
+// streams into the configured container while no ffmpeg is available. A muxed
+// or single stream, or a pair the pure-Go muxer handles, does not need it.
+func (m *Model) needsFFmpeg(job *format.Job) bool {
+	if m.ffmpeg != "" {
+		return false
+	}
+	return job.HasSeparateStreams() && !job.NativeMP4Merge(m.mergeFormat)
+}
+
+// missingFFmpegHint tells the user how to unblock a pair that needs ffmpeg,
+// pointing at the Complementos row and, when the container allows it, MP4.
+func (m *Model) missingFFmpegHint(container string) string {
+	if family := format.ContainerFamily(container); family != "" && family != "mp4" {
+		return "tu contenedor es " + family + ": hace falta ffmpeg para mergear. " +
+			"Andá a Ajustes → Complementos y descargalo."
+	}
+	return "este par no se puede mergear sin ffmpeg: andá a Ajustes → Complementos " +
+		"y descargalo, o elegí un formato MP4."
+}
+
+// blockOnMissingFFmpeg reports why a download did not start, in the log and the
+// notice, so the user can act instead of seeing a silent failure.
+func (m *Model) blockOnMissingFFmpeg() {
+	hint := m.missingFFmpegHint(m.mergeFormat)
+	m.notify(hint)
+	m.writeLog("warn", "ffmpeg: "+hint)
 }
 
 func (m *Model) cancelJob() tea.Cmd {

@@ -39,6 +39,13 @@ Test runner: `go test ./...`
   to install ffmpeg with the package manager.
 - **S9**. No regression: existing keys and tests stay green, and the queue and
   settings file formats do not change.
+- **S10**. ffmpeg stays a manual complement. If it is missing and the user tries
+  to download a pair that needs it (separate WebM/MKV streams, or any pair the
+  pure-Go MP4 muxer cannot join), ytd does not start the download. It shows, in
+  the editor and in the notice/log, that ffmpeg must be downloaded in
+  `Ajustes → Complementos`, and that an MP4 format is an alternative when the
+  container allows it. The message names the container when it is webm/mkv. A
+  muxed or single stream, or an MP4+AAC pair, still downloads without ffmpeg.
 
 ## Assumptions
 
@@ -51,6 +58,9 @@ Test runner: `go test ./...`
 - `ffprobe` is extracted too: it comes in the same archive and yt-dlp expects it
   next to ffmpeg.
 - Progress is a log line plus the row state, not a byte-level progress bar.
+- ffmpeg is never downloaded automatically. When a download would need it, ytd
+  points the user at the Complementos row and the MP4 alternative; it does not
+  start the download and does not fetch anything on its own.
 
 ## Tasks
 
@@ -60,6 +70,7 @@ Test runner: `go test ./...`
 | T2 | S2, S5, S6, S8 | inline | done | 463c4b6 |
 | T3 | S7, S9 | inline | done | 463c4b6 |
 | T4 | S3, S8 (revised) | inline | done | 656b2d3 |
+| T5 | S10 | inline | done | pending |
 
 ## Log
 
@@ -114,3 +125,16 @@ Test runner: `go test ./...`
   instalado — descarga opcional (~65 MB)". The download took ~10 min at the
   ~30-200 KB/s this host gets from GitHub; the code path is unaffected. Scratch
   was removed afterwards.
+- **L8** (2026-12-06). User decision, verbatim: "No, en el apartado de ajustes
+  ffmpeg debe ser un complemento, si el usuario lo tiene instalado perfecto,
+  sino ytd debe informarle en caso de encontrarse con WebM/MKV q valla al
+  apartado de ajustes y descargue el complemento ffmpeg o elija otro formato
+  (MP4)". So the complement stays manual and nothing is auto-downloaded. Added
+  `format.SelectionNeedsFFmpeg`, `Model.needsFFmpeg`/`missingFFmpegHint`, and a
+  guard in `download`, `startAll` and the queue resume. The editor shows the
+  same hint live. Verified in the real TUI (ffmpeg hidden, `--merge-output-format
+  webm`): pressing `d` on a loaded row logged and showed "tu contenedor es webm:
+  hace falta ffmpeg para mergear. Andá a Ajustes → Complementos y descargalo."
+  and did not start the download; the editor showed the same warning after
+  selecting an Opus audio. Unit tests cover the WebM pair, the MP4 pair, the
+  muxed stream and the editor warning.
