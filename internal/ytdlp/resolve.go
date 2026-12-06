@@ -113,22 +113,10 @@ func Version(prefix []string) string {
 	return strings.TrimSpace(lines[0])
 }
 
-// FFmpegPath is the ffmpeg on PATH, empty when missing.
-func FFmpegPath() string {
-	found, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return ""
-	}
-	return found
-}
-
-// DetectFFmpeg returns the ffmpeg yt-dlp would use: PATH first, then the
-// --ffmpeg-location from the user's config. Empty means yt-dlp has none.
+// DetectFFmpeg returns the ffmpeg yt-dlp would use. Empty means none was found;
+// see ResolveFFmpeg for the origin.
 func DetectFFmpeg() string {
-	if found := FFmpegPath(); found != "" {
-		return found
-	}
-	return DetectUserFFmpegLocation()
+	return ResolveFFmpeg().Path
 }
 
 // DenoRuntime returns the deno binary yt-dlp will use, checking the given extra
@@ -255,7 +243,7 @@ func Update(ctx context.Context, client *http.Client, logf func(string)) error {
 	}
 
 	if needYtdlp {
-		logf("downloading yt-dlp into " + dir + " (about 3 MB)")
+		logf("downloading yt-dlp into " + dir + " (about 24 MB)")
 		release := "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
 		if err := DownloadVerified(ctx, client,
 			release+YtdlpName(), release+"SHA2-256SUMS", managedYtdlp); err != nil {
@@ -370,7 +358,9 @@ func Inspect(version, outDir string) Doctor {
 		report.Ytdlp = resolution.Origin
 		report.YtdlpVer = Version(resolution.Prefix)
 	}
-	report.FFmpeg = DetectFFmpeg()
+	if ffmpeg := ResolveFFmpeg(); ffmpeg.Path != "" {
+		report.FFmpeg = ffmpeg.Origin
+	}
 	report.JSRuntime = DenoRuntime(RuntimeDirs())
 	env := EnvironMap()
 	home := HomeDir()

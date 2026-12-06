@@ -257,35 +257,47 @@ func (m *Manager) CookiesBrowser() string {
 	return m.cookies
 }
 
+// SetFFmpegPath updates the ffmpeg later downloads will use. It is safe to call
+// while jobs run; a download reads the path once when it starts.
+func (m *Manager) SetFFmpegPath(path string) {
+	m.mu.Lock()
+	m.FFmpegPath = path
+	m.mu.Unlock()
+}
+
 // download chooses how this row is fetched: the pure-Go merge first for
 // MP4-compatible pairs (always when ffmpeg is missing or forced), falling back
 // to yt-dlp's classic ffmpeg merge when the muxer cannot handle the files. A
 // config that asks for postprocessing the muxer cannot do keeps the classic
 // path so nothing is silently dropped.
 func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string, outDir string) error {
+	m.mu.Lock()
+	ffmpegPath := m.FFmpegPath
+	m.mu.Unlock()
+
 	mergeable := job.NativeMP4Merge(m.MergeFormat)
-	forced := m.NativeMerge || m.FFmpegPath == ""
+	forced := m.NativeMerge || ffmpegPath == ""
 	if mergeable && (forced || !m.UserPostProcessing) {
 		err := m.hybridDownload(ctx, uid, job, prefix, outDir)
 		if err == nil {
 			return nil
 		}
 		var mergeErr mergeFailure
-		if m.FFmpegPath == "" || !errors.As(err, &mergeErr) {
+		if ffmpegPath == "" || !errors.As(err, &mergeErr) {
 			return err
 		}
 		if m.OnLine != nil {
 			m.OnLine(uid, "native merge failed, retrying through ffmpeg: "+mergeErr.Error())
 		}
 	}
-	if job.HasSeparateStreams() && m.FFmpegPath == "" {
+	if job.HasSeparateStreams() && ffmpegPath == "" {
 		return fmt.Errorf(
 			"merging %s + %s into %s needs ffmpeg, which is not installed; pick a muxed format or install ffmpeg",
 			job.VideoID, job.AudioID, familyOrMP4(m.MergeFormat))
 	}
 
 	cmd := DownloadCommand(prefix, *job, outDir)
-	if m.FFmpegPath == "" {
+	if ffmpegPath == "" {
 		cmd = NeutralDownloadCommand(prefix, *job, outDir)
 	}
 	sink := &lineSink{manager: m, uid: uid}
