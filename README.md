@@ -26,28 +26,35 @@ source requires Go 1.26.5+.
 
 ## Install
 
-### Windows
+### Bundle (ytd + yt-dlp + deno)
 
-Download `ytd-windows-amd64.exe` from the
-[releases page](https://github.com/HectorYanes/ytd/releases) and double-click it.
-That single exe is the whole program: on the first run it downloads `yt-dlp` and
-`deno` (if they are not already on `PATH`) into `%LOCALAPPDATA%\ytd\bin` — about
-65 MB of downloads, checksums verified, roughly 125 MB on disk — and then opens
-the queue. Later runs start immediately.
+Each release ships `ytd-<os>-<arch>-bundle.zip` with `ytd`, `yt-dlp` and `deno`
+side by side. Unzip it, run `ytd`, and nothing is downloaded on first use: ytd
+finds both binaries beside itself.
 
+Windows: unzip `ytd-windows-amd64-bundle.zip` anywhere and double-click `ytd.exe`.
 SmartScreen may warn because the binary is unsigned: `More info` → `Run anyway`.
 
-### Linux
-
-Download `ytd-linux-amd64` or `ytd-linux-arm64` from the same
-[releases page](https://github.com/HectorYanes/ytd/releases), then run it:
+Linux: unzip `ytd-linux-amd64-bundle.zip` (about 52 MB, or the arm64 one), then:
 
 ```sh
-chmod +x ytd-linux-amd64
-./ytd-linux-amd64
+unzip ytd-linux-amd64-bundle.zip -d ytd
+./ytd/ytd
 ```
 
-The first run fetches `yt-dlp` and `deno` the same way Windows does.
+The bundled `yt-dlp` is the 3 MB Python zipapp, so Linux needs `python3`; on
+Windows it is the self-contained `yt-dlp.exe`. ffmpeg is not bundled: it stays
+an optional complement in `Ajustes → Complementos` (see below).
+
+### Single binary
+
+If you would rather keep one file, download `ytd-windows-amd64.exe` (or
+`ytd-linux-amd64` / `ytd-linux-arm64`) from the same
+[releases page](https://github.com/HectorYanes/ytd/releases) instead. On the
+first run it downloads `yt-dlp` and `deno` (if they are not already on `PATH`)
+into the cache — `%LOCALAPPDATA%\ytd\bin` on Windows, `~/.cache/ytd/bin` on
+Linux — about 65 MB on Windows and 43 MB on Linux, checksums verified, and then
+opens the queue. Later runs start immediately.
 
 ### Build from source
 
@@ -194,8 +201,10 @@ builds (Linux), never bundled with ytd.
   `<cache>/ytd/bin` (`~/.cache/ytd/bin` on Linux, `~/Library/Caches/...` on
   macOS, `%LOCALAPPDATA%` on Windows) and verifies the published checksums.
   `YTD_YTDLP=/path/to/yt-dlp` and a `yt-dlp` already on `PATH` take precedence.
-  For a portable copy, put `yt-dlp` (and `deno`, and `ffmpeg` if you want one)
-  beside the `ytd` executable: ytd also searches its own directory.
+  A release bundle keeps both beside the `ytd` executable instead, and ytd
+  searches its own directory after the managed cache; you can build the same
+  layout by hand with `yt-dlp`, `deno` and, if you want one, `ffmpeg` next to
+  the binary.
 
 ## Troubleshooting
 
@@ -227,15 +236,21 @@ builds (Linux), never bundled with ytd.
 
 ```sh
 make build               # build/ytd-linux-{amd64,arm64} and the Windows .exe
+make bundle              # adds ytd-<os>-<arch>-bundle.zip with yt-dlp and deno
 make test                # unit and program tests, no network
 YTD_E2E=1 go test ./...  # adds the real YouTube probes
 go vet ./... && gofmt -l .
 ```
 
 `make build` cross-compiles with `CGO_ENABLED=0` and stamps the version from
-`git describe`; `build/` is gitignored. `make clean` removes it.
+`git describe`; `build/` is gitignored. `make clean` removes it. `make bundle`
+runs `cmd/bundle`, which downloads the yt-dlp and deno release assets for each
+platform, verifies them against the published checksums, caches them in
+`build/.assets`, and writes the archives. `PLATFORMS=linux/amd64 make bundle`
+narrows both steps to one target.
 
-Pushing a `v*` tag publishes those four files as a GitHub release:
+Pushing a `v*` tag publishes those four binaries plus the four bundles as a
+GitHub release:
 
 ```sh
 git tag v0.3.0 && git push origin v0.3.0
@@ -245,7 +260,7 @@ Layout: `internal/format` (the domain model: formats, filters, compatibility,
 selection, job), `internal/ytdlp` (the yt-dlp boundary: resolution, config,
 progress, verified downloads, analysis, download pool), `internal/remux` (the
 pure-Go MP4 muxer), `internal/ui` (bubbletea model, view and editor), `cmd/ytd`
-(flags).
+(flags), `cmd/bundle` (the release archives).
 
 ## License
 

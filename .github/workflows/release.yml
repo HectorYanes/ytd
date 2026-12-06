@@ -1,7 +1,8 @@
 name: release
 
-# A tag publishes what `make build` produces as a GitHub release, so Windows
-# users can download one .exe and double-click it.
+# A tag publishes what `make build` produces — the bare binaries — plus the
+# composite bundles from `make bundle`, so a user can unzip one archive and run
+# with no first-run download.
 on:
   push:
     tags: ["v*"]
@@ -25,10 +26,12 @@ jobs:
         run: go test ./...
       - name: build
         run: make build
+      - name: bundle
+        run: make bundle
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/* \
+          gh release create "$GITHUB_REF_NAME" build/ytd-* \
             --title "$GITHUB_REF_NAME" \
             --generate-notes
