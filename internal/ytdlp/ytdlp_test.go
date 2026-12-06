@@ -1131,3 +1131,41 @@ func TestHybridDownloadRealURL(t *testing.T) {
 		return nil
 	})
 }
+
+// deno's Windows builds publish a PowerShell-style checksum instead of the
+// `<hash>  <name>` list the Linux builds use; the body below is the real shape,
+// CRLF included.
+func TestFetchChecksumReadsDenoWindowsShape(t *testing.T) {
+	hash := strings.Repeat("b4", 32)
+	body := "\r\nAlgorithm : SHA256\r\nHash      : " + strings.ToUpper(hash) +
+		"\r\nPath      : C:\\a\\deno\\deno\\target\\release\\deno-x86_64-pc-windows-msvc.zip\r\n\r\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, body)
+	}))
+	defer server.Close()
+
+	got, err := fetchChecksum(context.Background(), server.Client(),
+		server.URL+"/deno-x86_64-pc-windows-msvc.zip.sha256sum",
+		"deno-x86_64-pc-windows-msvc.zip")
+	if err != nil {
+		t.Fatalf("checksum: %v", err)
+	}
+	if got != hash {
+		t.Errorf("hash = %q, want %q", got, hash)
+	}
+}
+
+func TestFetchChecksumRejectsAnotherAssetInDenoWindowsShape(t *testing.T) {
+	body := "\r\nAlgorithm : SHA256\r\nHash      : " + strings.Repeat("B4", 32) +
+		"\r\nPath      : C:\\a\\deno\\deno\\target\\release\\deno-x86_64-pc-windows-msvc.zip\r\n\r\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, body)
+	}))
+	defer server.Close()
+
+	if _, err := fetchChecksum(context.Background(), server.Client(),
+		server.URL+"/deno-aarch64-pc-windows-msvc.zip.sha256sum",
+		"deno-aarch64-pc-windows-msvc.zip"); err == nil {
+		t.Fatal("a checksum naming another asset must not be accepted")
+	}
+}

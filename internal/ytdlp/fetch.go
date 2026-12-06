@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -96,7 +97,37 @@ func fetchChecksum(ctx context.Context, client *http.Client, sumURL, name string
 			return strings.ToLower(fields[0]), nil
 		}
 	}
+	if hash, ok := bareChecksum(string(body), name); ok {
+		return hash, nil
+	}
 	return "", fmt.Errorf("no checksum for %s in %s", name, sumURL)
+}
+
+// Some projects publish a PowerShell-style checksum for a single asset instead
+// of a `<hash>  <name>` list. Deno's Windows builds look like:
+//
+//	Algorithm : SHA256
+//	Hash      : <hex>
+//	Path      : C:\...\deno-x86_64-pc-windows-msvc.zip
+//
+// with CRLF line endings, so accept a lone hash whose listed path ends in the
+// asset name.
+var (
+	bareHashPattern = regexp.MustCompile(`(?mi)^\s*hash\s*:\s*([0-9a-f]{64})\s*$`)
+	barePathPattern = regexp.MustCompile(`(?mi)^\s*path\s*:\s*(.+?)\s*$`)
+)
+
+func bareChecksum(body, name string) (string, bool) {
+	hashes := bareHashPattern.FindAllStringSubmatch(body, -1)
+	paths := barePathPattern.FindAllStringSubmatch(body, -1)
+	if len(hashes) != 1 || len(paths) != 1 {
+		return "", false
+	}
+	listed := strings.ReplaceAll(paths[0][1], `\`, "/")
+	if filepath.Base(listed) != name {
+		return "", false
+	}
+	return strings.ToLower(hashes[0][1]), true
 }
 
 func downloadTo(ctx context.Context, client *http.Client, url, dest string) error {
