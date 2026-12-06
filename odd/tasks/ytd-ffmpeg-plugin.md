@@ -59,7 +59,7 @@ Test runner: `go test ./...`
 | T1 | S3, S4 | inline | done | 109348e |
 | T2 | S2, S5, S6, S8 | inline | done | 463c4b6 |
 | T3 | S7, S9 | inline | done | 463c4b6 |
-| T4 | S3, S8 (revised) | inline | done | pending |
+| T4 | S3, S8 (revised) | inline | done | 656b2d3 |
 
 ## Log
 
@@ -102,3 +102,15 @@ Test runner: `go test ./...`
   shapes with synthetic archives. Verified BtbN's published asset names/sizes
   and its `bin/ffmpeg`, `bin/ffprobe` layout from its build script. The real
   65 MB Linux download was not run yet.
+- **L7** (2026-12-06). Real end-to-end install on Linux (amd64) from the TUI
+  under `unshare -rm` with `/usr/bin/ffmpeg` and `/usr/bin/ffprobe` hidden and a
+  scratch `XDG_CACHE_HOME`. `Enter` on Complementos downloaded the real
+  `ffmpeg-master-latest-linux64-gpl.tar.xz` (64.9 MB), the fetched
+  `checksums.sha256` line matched, and `ulikunitz/xz` + `archive/tar` extracted
+  `ffmpeg` (180 MB) and `ffprobe` (180 MB) into the managed bin dir. Both run:
+  `ffmpeg -version` reports `N-129609-g8538c65284`. `ytd --check` then prints
+  `ffmpeg managed (<cache>/ytd/bin/ffmpeg)`. `d` removed only the managed pair
+  and left the `yt-dlp`/`deno` symlinks intact; the row returned to "no
+  instalado — descarga opcional (~65 MB)". The download took ~10 min at the
+  ~30-200 KB/s this host gets from GitHub; the code path is unaffected. Scratch
+  was removed afterwards.
