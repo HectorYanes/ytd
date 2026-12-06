@@ -56,12 +56,21 @@ into the cache — `%LOCALAPPDATA%\ytd\bin` on Windows, `~/.cache/ytd/bin` on
 Linux — about 65 MB on Windows and 43 MB on Linux, checksums verified, and then
 opens the queue. Later runs start immediately.
 
-### Build from source
+### Installer
 
-The installers download the current source, build `ytd`, and install it. They
-require Go 1.26.5+ and an internet connection.
+Linux and Windows install ytd into its own application directory, next to the
+`yt-dlp` and `deno` it needs — ytd looks for both beside its own executable:
 
-Linux and macOS:
+| | application directory |
+|---|---|
+| Linux | `~/.local/opt/ytd` (`PREFIX=/usr/local` gives `/usr/local/opt/ytd`) |
+| Windows | `%LOCALAPPDATA%\Programs\ytd` |
+
+Both download the prebuilt bundle for your architecture, so Go is not needed
+and nothing is downloaded on the first run. macOS has no bundle yet: its
+installer builds from source and needs Go 1.26.5+.
+
+Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HectorYanes/ytd/main/install.sh | bash
@@ -75,11 +84,14 @@ if ($LASTEXITCODE -ne 0) { throw "Could not download the ytd installer." }
 Invoke-Expression ($installer -join "`n")
 ```
 
-The Windows installer puts `ytd.exe` in `%LOCALAPPDATA%\ytd\bin` and adds that
-directory to the user `PATH`. On Linux and macOS, the installer puts `ytd` in
-`~/.local/bin` by default and prints a PATH instruction if needed. Both
-installers can also be run from a source checkout with `./install.sh` or
-`.\install.ps1`; they build the checkout instead of downloading it.
+The Linux installer symlinks `ytd` into `~/.local/bin` and adds that directory
+to your shell profile (`~/.bashrc`, `~/.zshrc` or `~/.config/fish/config.fish`)
+only when it is not already on `PATH`, so `ytd` is reachable from any terminal
+while `yt-dlp` and `deno` stay out of the way. The Windows installer puts the
+application directory itself on the user `PATH`, so `ytd` works from any
+terminal there too. Run either installer from a source checkout
+(`./install.sh` or `.\install.ps1`) to build that checkout instead of
+downloading, and set `YTD_HOME` to install into a different directory.
 
 ## First run
 
