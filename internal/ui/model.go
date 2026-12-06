@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -653,6 +654,23 @@ func (m *Model) expandPlaylist(job *format.Job, info format.Info) []tea.Cmd {
 // keys
 // ---------------------------------------------------------------------------
 
+// readClipboard is the clipboard source behind Ctrl+V; tests replace it.
+var readClipboard = clipboard.ReadAll
+
+// pasteClipboardCmd reads the clipboard and replays it as a paste key event, so
+// the focused text input inserts it with its own sanitizing and cursor handling.
+// The textinput's own Ctrl+V returns a private message this model never sees, so
+// the shortcut is routed here instead.
+func pasteClipboardCmd() tea.Cmd {
+	return func() tea.Msg {
+		text, err := readClipboard()
+		if err != nil || text == "" {
+			return nil
+		}
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true}
+	}
+}
+
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if m.editor != nil {
 		return m.handleEditorKey(msg)
@@ -676,6 +694,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			if m.urlInput.Value() == "" {
 				return m.quit()
 			}
+		case "ctrl+v":
+			return pasteClipboardCmd()
 		case "enter":
 			raw := strings.TrimSpace(m.urlInput.Value())
 			if raw == "" {
@@ -702,6 +722,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return cmd
 	case areaFilter:
 		switch msg.String() {
+		case "ctrl+v":
+			return pasteClipboardCmd()
 		case "esc", "enter":
 			m.setArea(areaQueue)
 			return nil

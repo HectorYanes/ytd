@@ -93,6 +93,7 @@ output directory. It exits non-zero when yt-dlp is missing; ffmpeg is optional.
 | key | action |
 | --- | --- |
 | `Enter` (URL bar) | queue every URL in the bar |
+| `Ctrl+V` | paste the clipboard into the focused field (URL bar, filter or output folder) |
 | `↓` / `Tab` | leave the URL bar, enter the queue |
 | `↑` `↓` `k` `j` | move through the queue |
 | `e` | analyze the row; on an analyzed row, edit its streams |

@@ -69,6 +69,8 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 				m.settings.mode = settingsBrowse
 			}
 			return nil
+		case "ctrl+v":
+			return pasteClipboardCmd()
 		}
 		var cmd tea.Cmd
 		m.settings.outdirInput, cmd = m.settings.outdirInput.Update(msg)
