@@ -822,7 +822,7 @@ func cellsOf(line []rune) int {
 
 func (m *Model) footerView() string {
 	if m.page == pageSettings {
-		segments := []string{"F1 descargas", "↑↓ mover", "enter editar"}
+		segments := []string{"F1 descargas", "↑↓ mover", "enter editar", "d quitar"}
 		tail := "q salir"
 		switch m.settings.mode {
 		case settingsEditOutDir:
@@ -830,6 +830,10 @@ func (m *Model) footerView() string {
 			tail = ""
 		case settingsPickBrowser:
 			segments = []string{"↑↓ mover", "enter elegir", "esc cancelar"}
+			tail = ""
+		}
+		if m.ffmpegInstalling {
+			segments = []string{"esc cancelar"}
 			tail = ""
 		}
 		return m.footerLine(segments, tail)

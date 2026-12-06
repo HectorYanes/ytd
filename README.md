@@ -84,9 +84,10 @@ ytd --check                  # environment report, no TUI
 ytd --update                 # install the managed yt-dlp and deno when missing
 ```
 
-`--check` prints the version, the resolved yt-dlp (with its version), ffmpeg,
-the JavaScript runtime, the yt-dlp config it found, the merge container and the
-output directory. It exits non-zero when yt-dlp is missing; ffmpeg is optional.
+`--check` prints the version, the resolved yt-dlp (with its version), ffmpeg and
+where it came from, the JavaScript runtime, the yt-dlp config it found, the merge
+container and the output directory. It exits non-zero when yt-dlp is missing;
+ffmpeg is optional.
 
 ## Keys
 
@@ -114,8 +115,9 @@ output directory. It exits non-zero when yt-dlp is missing; ffmpeg is optional.
 In the editor: `Tab` switches video/audio, `↑↓` move, `i` reveals incompatible
 streams, `Enter` applies, `Esc` cancels.
 
-In `Ajustes`: `↑↓` choose a setting, `Enter` edits the output folder or opens the
-browser list, `Esc` cancels, `F1` returns to the queue.
+In `Ajustes`: `↑↓` choose a setting, `Enter` edits the output folder, opens the
+browser list, or installs `ffmpeg`; `d` removes the managed `ffmpeg` copy; `Esc`
+cancels (or stops a running install); `F1` returns to the queue.
 
 ## Settings
 
@@ -133,6 +135,25 @@ browser list, `Esc` cancels, `F1` returns to the queue.
 
 The selection is the browser name only (`firefox`, `chrome`, `edge`, …); profiles
 and keyring suffixes stay in your hand, in the yt-dlp config.
+
+## Complementos
+
+`Ajustes` also has a **Complementos** row for `ffmpeg`, the one piece ytd does not
+download on its own. Without it ytd still merges the usual MP4 video+audio pair
+in Go; with it you can pick any WebM/MKV pair and keep metadata/thumbnail
+postprocessing.
+
+- **Windows**: `Enter` downloads the official gyan essentials archive
+  (`ffmpeg-release-essentials.7z`, about 37 MB), verifies the SHA-256 gyan
+  publishes, and extracts `ffmpeg.exe` and `ffprobe.exe` into
+  `%LOCALAPPDATA%\ytd\bin`. `Esc` cancels; `d` removes that managed copy only,
+  never one from `PATH`, your yt-dlp config, or beside `ytd.exe`.
+- **Linux/macOS**: install ffmpeg with your package manager. The row reports
+  whichever copy ytd finds, in this order: `YTD_FFMPEG`, `PATH`, the
+  `--ffmpeg-location` in your yt-dlp config, the managed copy, then a copy
+  beside the executable. `ytd --check` prints the same origin.
+
+ffmpeg is GPLv3 and is downloaded from `gyan.dev`, not bundled with ytd.
 
 ## How it works
 

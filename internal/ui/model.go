@@ -120,6 +120,7 @@ type Model struct {
 	mergeFormat   string
 	maxConcurrent int
 	ffmpeg        string
+	ffmpegOrigin  string
 	nativeMerge   bool
 	ytdlpOrigin   string
 	jsRuntime     string
@@ -164,15 +165,20 @@ type Model struct {
 	notice   string
 	noticeAt time.Time
 
-	manager   *ytdlp.Manager
-	store     *store.Store
-	dirty     bool
-	updates   chan format.Job
-	logs      chan managerLog
-	pending   map[int]bool
-	analyzeFn AnalyzeFunc
-	initCmds  []tea.Cmd
-	quitting  bool
+	manager *ytdlp.Manager
+	store   *store.Store
+	dirty   bool
+	updates chan format.Job
+	logs    chan managerLog
+	// installLogs carries the ffmpeg install progress out of its goroutine, so
+	// the log updates while the archive downloads and extracts.
+	installLogs      chan string
+	ffmpegInstalling bool
+	installCancel    context.CancelFunc
+	pending          map[int]bool
+	analyzeFn        AnalyzeFunc
+	initCmds         []tea.Cmd
+	quitting         bool
 
 	// The settings page is its own top-level tab; its state lives here so the
 	// queue keeps running while it is open.
@@ -228,11 +234,14 @@ func New(options Options) *Model {
 	filterInput.Placeholder = "filter: 1080, av1, opus, muxed…"
 	filterInput.Prompt = "/ "
 
+	ffmpegRes := ytdlp.ResolveFFmpeg()
+
 	m := &Model{
 		outdir:         outdir,
 		mergeFormat:    mergeFormat,
 		maxConcurrent:  options.MaxConcurrent,
-		ffmpeg:         ytdlp.DetectFFmpeg(),
+		ffmpeg:         ffmpegRes.Path,
+		ffmpegOrigin:   ffmpegRes.Origin,
 		nativeMerge:    ytdlp.NativeMergeEnabled(),
 		ytdlpOrigin:    "",
 		jsRuntime:      ytdlp.DenoRuntime(ytdlp.RuntimeDirs()),
@@ -244,6 +253,7 @@ func New(options Options) *Model {
 		hideHLS:        false,
 		updates:        make(chan format.Job, 256),
 		logs:           make(chan managerLog, 256),
+		installLogs:    make(chan string, 64),
 		pending:        map[int]bool{},
 		settingsPath:   settingsPath,
 		cookiesBrowser: saved.CookiesBrowser,
@@ -364,7 +374,7 @@ func (m *Model) nextUID() int {
 
 // Init focuses the URL bar and starts the manager pump.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.urlInput.Focus(), m.waitUpdate(), m.waitLog()}
+	cmds := []tea.Cmd{m.urlInput.Focus(), m.waitUpdate(), m.waitLog(), m.waitInstallLog()}
 	if m.store != nil {
 		cmds = append(cmds, m.flushCmd())
 	}
@@ -390,6 +400,12 @@ type analyzeMsg struct {
 	result ytdlp.AnalyzeResult
 	err    error
 }
+
+// installLog is one progress line from the ffmpeg install goroutine.
+type installLog struct{ line string }
+
+// ffmpegInstallMsg is the final result of an ffmpeg install.
+type ffmpegInstallMsg struct{ err error }
 
 type noticeExpired struct{ at time.Time }
 
@@ -450,6 +466,17 @@ func (m *Model) waitLog() tea.Cmd {
 	}
 }
 
+// waitInstallLog pumps the ffmpeg install progress.
+func (m *Model) waitInstallLog() tea.Cmd {
+	return func() tea.Msg {
+		line, ok := <-m.installLogs
+		if !ok {
+			return nil
+		}
+		return installLog{line: line}
+	}
+}
+
 func (m *Model) analyzeCmd(uid int, url string) tea.Cmd {
 	analyze := m.analyzeFn
 	return func() tea.Msg {
@@ -481,6 +508,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case managerLog:
 		m.writeLog("dim", fmt.Sprintf("#%d %s", typed.uid, typed.line))
 		return m, m.waitLog()
+
+	case installLog:
+		m.writeLog("dim", typed.line)
+		return m, m.waitInstallLog()
+
+	case ffmpegInstallMsg:
+		return m, m.handleFFmpegInstalled(typed.err)
 
 	case analyzeMsg:
 		delete(m.pending, typed.uid)

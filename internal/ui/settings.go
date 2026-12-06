@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -31,6 +34,8 @@ const (
 const (
 	settingsRowOutDir  = 0
 	settingsRowCookies = 1
+	settingsRowPlugins = 2
+	settingsRowCount   = 3
 )
 
 // settingsState is the settings page's own cursor and widgets. It lives beside
@@ -101,20 +106,36 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 	switch key {
 	case "q":
 		return m.quit()
-	case "esc", "f1", "alt+1":
+	case "esc":
+		if m.ffmpegInstalling {
+			m.cancelFFmpegInstall()
+		} else {
+			m.openPage(pageDownloads)
+		}
+	case "f1", "alt+1":
 		m.openPage(pageDownloads)
 	case "f2", "alt+2":
 		// Already here.
 	case "up", "k", "shift+tab":
-		m.settings.row = settingsRowOutDir
+		m.settings.row = max(0, m.settings.row-1)
 	case "down", "j", "tab":
-		m.settings.row = settingsRowCookies
+		m.settings.row = min(settingsRowCount-1, m.settings.row+1)
+	case "home", "g":
+		m.settings.row = 0
+	case "end", "G":
+		m.settings.row = settingsRowCount - 1
+	case "d":
+		if m.settings.row == settingsRowPlugins {
+			m.removeFFmpeg()
+		}
 	case "enter", "right", " ":
 		switch m.settings.row {
 		case settingsRowOutDir:
 			m.startOutDirEdit()
 		case settingsRowCookies:
 			m.openBrowserPicker()
+		case settingsRowPlugins:
+			return m.startFFmpegInstall()
 		}
 	}
 	return nil
@@ -254,6 +275,122 @@ func (m *Model) saveSettings() {
 	}
 }
 
+// ffmpegPluginValue is the Complementos row text: the ffmpeg ytd will use and
+// where it came from.
+func (m *Model) ffmpegPluginValue() string {
+	if m.ffmpegInstalling {
+		return "descargando… (Esc cancela)"
+	}
+	if m.ffmpegOrigin != "" {
+		return "instalado · " + m.ffmpegOrigin
+	}
+	if runtime.GOOS != "windows" {
+		return "no disponible en esta plataforma (solo Windows)"
+	}
+	return "no instalado — descarga opcional (~37 MB)"
+}
+
+// startFFmpegInstall downloads ffmpeg on demand. It refuses when one is already
+// available, when a download is running, and on platforms gyan does not build
+// for.
+func (m *Model) startFFmpegInstall() tea.Cmd {
+	if m.ffmpegInstalling {
+		m.notify("ffmpeg ya se está descargando…")
+		return nil
+	}
+	if m.ffmpegOrigin != "" {
+		m.notify("ffmpeg ya está disponible (" + m.ffmpegOrigin + ").")
+		return nil
+	}
+	if runtime.GOOS != "windows" {
+		m.notify("La descarga de ffmpeg solo está disponible en Windows.")
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.installCancel = cancel
+	m.ffmpegInstalling = true
+	m.writeLog("dim", "descargando ffmpeg desde gyan.dev (~37 MB)…")
+	return m.installFFmpegCmd(ctx)
+}
+
+func (m *Model) installFFmpegCmd(ctx context.Context) tea.Cmd {
+	logs := m.installLogs
+	return func() tea.Msg {
+		err := ytdlp.InstallFFmpeg(ctx, nil, func(line string) {
+			select {
+			case logs <- line:
+			default:
+			}
+		})
+		return ffmpegInstallMsg{err: err}
+	}
+}
+
+// cancelFFmpegInstall stops the running install and reports it.
+func (m *Model) cancelFFmpegInstall() {
+	if m.installCancel != nil {
+		m.installCancel()
+		m.installCancel = nil
+	}
+	m.ffmpegInstalling = false
+	m.writeLog("warn", "descarga de ffmpeg cancelada")
+	m.notify("Descarga de ffmpeg cancelada.")
+}
+
+// handleFFmpegInstalled applies the result of an install. A cancellation is
+// already reported by cancelFFmpegInstall, so it stays quiet here.
+func (m *Model) handleFFmpegInstalled(err error) tea.Cmd {
+	m.installCancel = nil
+	m.ffmpegInstalling = false
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		m.writeLog("error", "ffmpeg: "+err.Error())
+		m.notify("No se pudo instalar ffmpeg: " + err.Error())
+		return nil
+	}
+	m.applyFFmpeg()
+	return nil
+}
+
+// applyFFmpeg re-resolves ffmpeg after an install or removal and updates the
+// manager, so the next download uses it without a restart.
+func (m *Model) applyFFmpeg() {
+	res := ytdlp.ResolveFFmpeg()
+	m.ffmpeg = res.Path
+	m.ffmpegOrigin = res.Origin
+	m.manager.SetFFmpegPath(m.ffmpeg)
+	m.refreshDerived()
+	if res.Path == "" {
+		m.writeLog("dim", "ffmpeg: ninguna copia disponible")
+		m.notify("ffmpeg quitado. Las descargas vuelven al merge MP4 en Go.")
+		return
+	}
+	m.writeLog("ok", "ffmpeg: "+res.Origin)
+	m.notify("ffmpeg listo: ya podés elegir WebM/MKV.")
+}
+
+// removeFFmpeg deletes only the managed copy, never one from PATH, the yt-dlp
+// config or beside the executable.
+func (m *Model) removeFFmpeg() {
+	if m.ffmpegInstalling {
+		m.notify("Esperá a que termine la descarga.")
+		return
+	}
+	if !ytdlp.HasManagedFFmpeg() {
+		m.notify("No hay una copia administrada de ffmpeg para quitar.")
+		return
+	}
+	if err := ytdlp.RemoveManagedFFmpeg(); err != nil {
+		m.writeLog("error", "ffmpeg: "+err.Error())
+		m.notify("No se pudo quitar ffmpeg.")
+		return
+	}
+	m.writeLog("dim", "copia administrada de ffmpeg eliminada")
+	m.applyFFmpeg()
+}
+
 // settingsView renders the whole settings page: header, one panel, footer.
 func (m *Model) settingsView() string {
 	H, W := m.height, m.width
@@ -324,17 +461,21 @@ func (m *Model) settingsPanel(rows int) []string {
 	}
 
 	add("")
+	add(mark(settingsRowPlugins) + titleStyle.Render("complementos"))
+	add("    " + accentStyle.Render(m.ffmpegPluginValue()))
+	if m.ffmpegInstalling {
+		add(dimStyle.Render("    Esc cancela"))
+	} else {
+		add(dimStyle.Render("    Enter instalar · d quitar (solo la copia administrada)"))
+	}
+
+	add("")
 	add(dimStyle.Render("  yt-dlp   " + m.ytdlpOrigin))
-	runtime := m.jsRuntime
-	if runtime == "" {
-		runtime = "falta — corré ytd --update"
+	jsRuntime := m.jsRuntime
+	if jsRuntime == "" {
+		jsRuntime = "falta — corré ytd --update"
 	}
-	add(dimStyle.Render("  deno     " + runtime))
-	ffmpeg := m.ffmpeg
-	if ffmpeg == "" {
-		ffmpeg = "no instalado — opcional"
-	}
-	add(dimStyle.Render("  ffmpeg   " + ffmpeg))
+	add(dimStyle.Render("  deno     " + jsRuntime))
 	if m.settingsPath != "" {
 		add(dimStyle.Render("  settings " + m.settingsPath))
 	}
