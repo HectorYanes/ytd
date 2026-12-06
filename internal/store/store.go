@@ -269,33 +269,10 @@ func (s *Store) Load() Restored {
 // Save writes the queue atomically: a temporary file in the same directory is
 // renamed over the target, so a crash never leaves half a queue behind.
 func (s *Store) Save(jobs []format.Job) error {
-	dir := filepath.Dir(s.Path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	payload, err := json.MarshalIndent(queueFile{Version: Version, Jobs: jobsToDTO(jobs)}, "", " ")
 	if err != nil {
 		return err
 	}
 	payload = append(payload, '\n')
-
-	handle, err := os.CreateTemp(dir, ".queue-*.tmp")
-	if err != nil {
-		return err
-	}
-	name := handle.Name()
-	if _, err := handle.Write(payload); err != nil {
-		handle.Close()
-		os.Remove(name)
-		return err
-	}
-	if err := handle.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, s.Path); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
+	return writeAtomic(s.Path, payload, ".queue-*.tmp")
 }

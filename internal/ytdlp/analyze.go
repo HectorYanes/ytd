@@ -12,6 +12,29 @@ import (
 	"ytd/internal/format"
 )
 
+// CookieArgs returns the yt-dlp flags that make it read cookies from browser,
+// or nil when no browser was chosen. The command-line flag overrides a matching
+// --cookies-from-browser in the user's config, which is what makes the setting
+// effective without editing that file.
+func CookieArgs(browser string) []string {
+	browser = strings.TrimSpace(browser)
+	if browser == "" {
+		return nil
+	}
+	return []string{"--cookies-from-browser", browser}
+}
+
+// withCookies appends the cookie flags without mutating the caller's slice.
+func withCookies(args []string, browser string) []string {
+	extra := CookieArgs(browser)
+	if len(extra) == 0 {
+		return args
+	}
+	out := make([]string, 0, len(args)+len(extra))
+	out = append(out, args...)
+	return append(out, extra...)
+}
+
 // AnalyzeCommand is the `-J` invocation for one URL.
 func AnalyzeCommand(prefix []string, url string, flat bool) []string {
 	cmd := append(append([]string{}, prefix...), "-J", "--no-warnings")
@@ -109,6 +132,12 @@ type AnalyzeResult struct {
 // read from keyring" while still emitting complete JSON, and merging the two
 // streams can splice that text into the middle of the payload.
 func Analyze(ctx context.Context, url string, flat bool, timeout time.Duration) (AnalyzeResult, error) {
+	return AnalyzeWith(ctx, url, flat, timeout, "")
+}
+
+// AnalyzeWith is Analyze with the cookies browser chosen in the settings page.
+// An empty browser keeps the user's own yt-dlp config in charge.
+func AnalyzeWith(ctx context.Context, url string, flat bool, timeout time.Duration, browser string) (AnalyzeResult, error) {
 	resolution, err := Resolve()
 	if err != nil {
 		return AnalyzeResult{}, err
@@ -119,7 +148,7 @@ func Analyze(ctx context.Context, url string, flat bool, timeout time.Duration) 
 	childCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	args := AnalyzeCommand(resolution.Prefix, url, flat)
+	args := AnalyzeCommand(withCookies(resolution.Prefix, browser), url, flat)
 	cmd := exec.CommandContext(childCtx, args[0], args[1:]...)
 	cmd.Env = ChildEnv(nil)
 	var stdout, stderr bytes.Buffer

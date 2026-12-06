@@ -56,6 +56,9 @@ func newModel(t *testing.T, options Options) *Model {
 	if options.StatePath == "" {
 		options.StatePath = filepath.Join(t.TempDir(), "queue.json")
 	}
+	if options.SettingsPath == "" {
+		options.SettingsPath = filepath.Join(t.TempDir(), "settings.json")
+	}
 	model := New(options)
 	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	return model
@@ -85,6 +88,10 @@ func keyMsg(name string) tea.KeyMsg {
 		return tea.KeyMsg{Type: tea.KeyPgDown}
 	case "pgup":
 		return tea.KeyMsg{Type: tea.KeyPgUp}
+	case "f1":
+		return tea.KeyMsg{Type: tea.KeyF1}
+	case "f2":
+		return tea.KeyMsg{Type: tea.KeyF2}
 	}
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(name)}
 }
@@ -621,7 +628,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
 	view := model.View()
-	for _, want := range []string{"ytd — yt-dlp queue", "título", "calidad", "cargada", "1080p", "quit"} {
+	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1080p", "quit"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view is missing %q:\n%s", want, view)
 		}
@@ -774,13 +781,13 @@ func TestURLBarAcceptsSeveralURLs(t *testing.T) {
 	}
 }
 
-func TestMissingJSRuntimeIsReported(t *testing.T) {
+func TestMissingDenoRuntimeIsReported(t *testing.T) {
 	model := newModel(t, Options{})
-	// The machine running these tests may or may not have a runtime; assert that
-	// the header/notice path renders whatever was detected.
+	// The machine running these tests may or may not have deno; assert that the
+	// log renders the warning when it is missing.
 	if model.jsRuntime == "" {
-		if !strings.Contains(model.View(), "JavaScript runtime") {
-			t.Error("the view should warn about the missing runtime")
+		if !strings.Contains(model.View(), "deno runtime") {
+			t.Error("the view should warn about the missing deno runtime")
 		}
 	}
 }

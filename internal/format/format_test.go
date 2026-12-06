@@ -551,3 +551,32 @@ func contains(items []string, needle string) bool {
 	}
 	return false
 }
+
+func TestSelectionNeedsFFmpeg(t *testing.T) {
+	mp4Video := Fmt{ID: "137", Ext: "mp4", Kind: Video, VCodec: "avc1.640028"}
+	m4aAudio := Fmt{ID: "140", Ext: "m4a", Kind: Audio, ACodec: "mp4a.40.2"}
+	webmVideo := Fmt{ID: "247", Ext: "webm", Kind: Video, VCodec: "vp9"}
+	opusAudio := Fmt{ID: "251", Ext: "webm", Kind: Audio, ACodec: "opus"}
+	muxed := Fmt{ID: "18", Ext: "mp4", Kind: Muxed, VCodec: "avc1.42001E", ACodec: "mp4a.40.2"}
+
+	cases := []struct {
+		name      string
+		video     *Fmt
+		audio     *Fmt
+		container string
+		want      bool
+	}{
+		{"mp4 pair in mp4", &mp4Video, &m4aAudio, "mp4", false},
+		{"mp4 pair with no container", &mp4Video, &m4aAudio, "", false},
+		{"webm pair in mp4", &webmVideo, &opusAudio, "mp4", true},
+		{"mp4 pair in webm", &mp4Video, &m4aAudio, "webm", true},
+		{"muxed carries its own audio", &muxed, nil, "mp4", false},
+		{"video only", &webmVideo, nil, "mp4", false},
+		{"audio only", nil, &opusAudio, "mp4", false},
+	}
+	for _, tc := range cases {
+		if got := SelectionNeedsFFmpeg(tc.video, tc.audio, tc.container); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

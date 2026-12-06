@@ -1,0 +1,81 @@
+package ytdlp
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"ytd/internal/format"
+)
+
+func TestCookieArgs(t *testing.T) {
+	if got := CookieArgs(""); got != nil {
+		t.Errorf("CookieArgs(\"\") = %v, want nil", got)
+	}
+	if got := CookieArgs("  firefox  "); strings.Join(got, " ") != "--cookies-from-browser firefox" {
+		t.Errorf("CookieArgs = %v", got)
+	}
+}
+
+func TestWithCookiesKeepsTheExistingArguments(t *testing.T) {
+	base := []string{"yt-dlp", "--no-warnings"}
+	got := withCookies(base, "edge")
+	want := []string{"yt-dlp", "--no-warnings", "--cookies-from-browser", "edge"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("withCookies = %v, want %v", got, want)
+	}
+	if strings.Join(base, " ") != "yt-dlp --no-warnings" {
+		t.Errorf("withCookies mutated its input: %v", base)
+	}
+	if got := withCookies(base, ""); strings.Join(got, " ") != "yt-dlp --no-warnings" {
+		t.Errorf("withCookies with no browser = %v", got)
+	}
+}
+
+func TestManagerPassesCookiesAndTheCurrentOutDir(t *testing.T) {
+	outDir := filepath.Join(t.TempDir(), "videos")
+	manager := NewManager(t.TempDir(), 1, nil)
+	manager.Prefix = []string{"yt-dlp"}
+	manager.FFmpegPath = "/usr/bin/ffmpeg"
+	manager.MergeFormat = "mp4"
+	manager.SetOutDir(outDir)
+	manager.SetCookiesBrowser("firefox")
+
+	var got []string
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		got = append([]string{}, cmd...)
+		return &fakeProc{reader: strings.NewReader("[download] Destination: " + filepath.Join(outDir, "a.mp4") + "\n")}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "https://example.test/a"))
+	manager.Wait()
+
+	joined := strings.Join(got, " ")
+	if !strings.Contains(joined, "--cookies-from-browser firefox") {
+		t.Errorf("download lost the cookies flag: %v", got)
+	}
+	if !strings.Contains(joined, "-P home:"+outDir) {
+		t.Errorf("download did not use the new output directory: %v", got)
+	}
+}
+
+func TestManagerWithoutCookiesAddsNoFlag(t *testing.T) {
+	manager := NewManager(t.TempDir(), 1, nil)
+	manager.Prefix = []string{"yt-dlp"}
+	manager.FFmpegPath = "/usr/bin/ffmpeg"
+	manager.MergeFormat = "mp4"
+
+	var got []string
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		got = append([]string{}, cmd...)
+		return &fakeProc{reader: strings.NewReader("")}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "https://example.test/a"))
+	manager.Wait()
+
+	if strings.Contains(strings.Join(got, " "), "--cookies-from-browser") {
+		t.Errorf("no browser should mean no flag: %v", got)
+	}
+}

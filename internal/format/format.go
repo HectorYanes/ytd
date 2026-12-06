@@ -820,6 +820,26 @@ func (j *Job) NativeMP4Merge(container string) bool {
 	return MuxableMP4Video(*video) && MuxableMP4Audio(*audio)
 }
 
+// SelectionNeedsFFmpeg reports whether pairing this video and audio stream
+// needs ffmpeg to merge them: they are separate streams and the pure-Go muxer
+// cannot join them into the configured container. A muxed or single stream, or
+// a pair the native muxer handles, returns false.
+func SelectionNeedsFFmpeg(video, audio *Fmt, container string) bool {
+	if video == nil || audio == nil {
+		return false
+	}
+	if video.Kind != Video || audio.Kind != Audio {
+		return false
+	}
+	if video.ID == audio.ID {
+		return false
+	}
+	if family := ContainerFamily(container); family != "" && family != "mp4" {
+		return true
+	}
+	return !(MuxableMP4Video(*video) && MuxableMP4Audio(*audio))
+}
+
 // MuxableMP4Video reports whether a stream is a video-only MP4 the native
 // muxer can copy without re-encoding.
 func MuxableMP4Video(f Fmt) bool {

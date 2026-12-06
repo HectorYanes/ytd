@@ -113,39 +113,27 @@ func Version(prefix []string) string {
 	return strings.TrimSpace(lines[0])
 }
 
-// FFmpegPath is the ffmpeg on PATH, empty when missing.
-func FFmpegPath() string {
-	found, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return ""
-	}
-	return found
+// DetectFFmpeg returns the ffmpeg yt-dlp would use. Empty means none was found;
+// see ResolveFFmpeg for the origin.
+func DetectFFmpeg() string {
+	return ResolveFFmpeg().Path
 }
 
-// DetectFFmpeg returns the ffmpeg yt-dlp would use: PATH first, then the
-// --ffmpeg-location from the user's config. Empty means yt-dlp has none.
-func DetectFFmpeg() string {
-	if found := FFmpegPath(); found != "" {
+// DenoRuntime returns the deno binary yt-dlp will use, checking the given extra
+// directories before PATH. YouTube exposes no formats without a JS runtime, and
+// deno is the only one yt-dlp enables by default: node, quickjs and bun need an
+// explicit --js-runtimes, which ytd never passes.
+func DenoRuntime(extraDirs []string) string {
+	if found, err := exec.LookPath("deno"); err == nil {
 		return found
 	}
-	return DetectUserFFmpegLocation()
-}
-
-// JSRuntime returns a JavaScript runtime yt-dlp can use, checking the given
-// extra directories before PATH. YouTube exposes no formats without one.
-func JSRuntime(extraDirs []string) string {
-	for _, name := range []string{"deno", "node", "bun", "qjs"} {
-		if found, err := exec.LookPath(name); err == nil {
-			return found
+	for _, dir := range extraDirs {
+		if dir == "" {
+			continue
 		}
-		for _, dir := range extraDirs {
-			if dir == "" {
-				continue
-			}
-			candidate := filepath.Join(dir, name+ExeSuffix())
-			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-				return candidate
-			}
+		candidate := filepath.Join(dir, DenoName())
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
 		}
 	}
 	return ""
@@ -198,8 +186,37 @@ func ChildEnv(extraDirs []string) []string {
 	return env
 }
 
-// Update downloads a managed yt-dlp and, when no runtime is present, deno.
-// It verifies both against the hashes published with their releases.
+// MissingTools lists what ytd installs itself and cannot find yet: yt-dlp and
+// deno, the JavaScript runtime YouTube needs. A copy on PATH, in the managed
+// cache or beside the executable counts, so a normal start returns an empty
+// list. Other JS runtimes do not count: yt-dlp only enables deno by default.
+func MissingTools() []string {
+	missing := make([]string, 0, 2)
+	if _, err := Resolve(); err != nil {
+		missing = append(missing, "yt-dlp")
+	}
+	if DenoRuntime(RuntimeDirs()) == "" {
+		missing = append(missing, "deno")
+	}
+	return missing
+}
+
+// Bootstrap installs the managed tools that are missing, which is what a fresh
+// download of ytd needs before it can analyze a URL. It does nothing when they
+// are already available, so the normal start stays offline and instant.
+func Bootstrap(ctx context.Context, logf func(string)) error {
+	missing := MissingTools()
+	if len(missing) == 0 {
+		return nil
+	}
+	if logf != nil {
+		logf(fmt.Sprintf("first run: installing %s (this happens once)", strings.Join(missing, " and ")))
+	}
+	return Update(ctx, nil, logf)
+}
+
+// Update downloads a managed yt-dlp and, when deno is missing, deno. It
+// verifies both against the hashes published with their releases.
 func Update(ctx context.Context, client *http.Client, logf func(string)) error {
 	dir, err := ManagedBinDir()
 	if err != nil {
@@ -226,7 +243,7 @@ func Update(ctx context.Context, client *http.Client, logf func(string)) error {
 	}
 
 	if needYtdlp {
-		logf("downloading yt-dlp into " + dir)
+		logf("downloading yt-dlp into " + dir + " (about 24 MB)")
 		release := "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
 		if err := DownloadVerified(ctx, client,
 			release+YtdlpName(), release+"SHA2-256SUMS", managedYtdlp); err != nil {
@@ -237,12 +254,12 @@ func Update(ctx context.Context, client *http.Client, logf func(string)) error {
 		}
 	}
 
-	if JSRuntime(RuntimeDirs()) == "" {
+	if DenoRuntime(RuntimeDirs()) == "" {
 		target, entry, err := denoAsset()
 		if err != nil {
 			return err
 		}
-		logf("downloading deno into " + dir)
+		logf("downloading deno into " + dir + " (about 40 MB compressed)")
 		release := "https://github.com/denoland/deno/releases/latest/download/"
 		archive := "deno-" + target + ".zip"
 		dest := filepath.Join(dir, DenoName())
@@ -314,7 +331,7 @@ func (d Doctor) Lines() []string {
 	if ffmpeg == "" {
 		ffmpeg = "not installed — optional; MP4 video+audio is merged in Go"
 	}
-	runtimeLine := "js runtime " + value(d.JSRuntime, "none — YouTube needs deno or node (run `ytd --update`)")
+	runtimeLine := "js runtime " + value(d.JSRuntime, "none — YouTube needs deno (run `ytd --update`)")
 	if d.JSRuntime != "" {
 		runtimeLine = "js runtime " + d.JSRuntime
 	}
@@ -341,8 +358,10 @@ func Inspect(version, outDir string) Doctor {
 		report.Ytdlp = resolution.Origin
 		report.YtdlpVer = Version(resolution.Prefix)
 	}
-	report.FFmpeg = DetectFFmpeg()
-	report.JSRuntime = JSRuntime(RuntimeDirs())
+	if ffmpeg := ResolveFFmpeg(); ffmpeg.Path != "" {
+		report.FFmpeg = ffmpeg.Origin
+	}
+	report.JSRuntime = DenoRuntime(RuntimeDirs())
 	env := EnvironMap()
 	home := HomeDir()
 	if path, ok := ConfigPath(runtime.GOOS, home, env); ok {

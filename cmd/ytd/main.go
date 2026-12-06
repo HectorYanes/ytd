@@ -36,7 +36,7 @@ func run(argv []string) int {
 		jobs        = flags.Int("j", 3, "parallel downloads (default: 3)")
 		showVersion = flags.Bool("version", false, "print the version and exit")
 		check       = flags.Bool("check", false, "print environment diagnostics and exit (no TUI)")
-		update      = flags.Bool("update", false, "download or refresh the managed yt-dlp and deno")
+		update      = flags.Bool("update", false, "install the managed yt-dlp and deno when missing")
 	)
 	flags.StringVar(outdir, "outdir", "", "download directory (default: ~/Downloads)")
 	flags.IntVar(jobs, "jobs", 3, "parallel downloads (default: 3)")
@@ -58,6 +58,15 @@ func run(argv []string) int {
 	if *jobs < 1 {
 		*jobs = 1
 	}
+
+	// A downloaded ytd.exe is the whole program: fetch the tools it shells out
+	// to on the first run, and do nothing on every start after that.
+	if err := ytdlp.Bootstrap(context.Background(), func(line string) {
+		fmt.Fprintln(os.Stderr, "ytd: "+line)
+	}); err != nil {
+		return fail("could not install the tools ytd needs: %v", err)
+	}
+
 	model := ui.New(ui.Options{
 		OutDir:        *outdir,
 		StartURLs:     flags.Args(),
@@ -65,10 +74,22 @@ func run(argv []string) int {
 	})
 	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := program.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "ytd: %v\n", err)
-		return 1
+		return fail("%v", err)
 	}
 	return 0
+}
+
+// fail reports a startup error. A double-clicked exe runs in a console that
+// closes the moment the process exits, so the message would vanish before
+// anyone could read it; wait for Enter when stdin is a console.
+func fail(format string, args ...any) int {
+	fmt.Fprintf(os.Stderr, "ytd: "+format+"\n", args...)
+	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		fmt.Fprintln(os.Stderr, "press Enter to close…")
+		var ignored string
+		fmt.Fscanln(os.Stdin, &ignored)
+	}
+	return 1
 }
 
 func runCheck(outdir string) int {
@@ -88,7 +109,7 @@ func runCheck(outdir string) int {
 }
 
 func runUpdate() int {
-	fmt.Println("refreshing the managed yt-dlp and deno in the cache directory…")
+	fmt.Println("installing the managed yt-dlp and deno in the cache directory…")
 	err := ytdlp.Update(context.Background(), nil, func(line string) {
 		fmt.Println(line)
 	})

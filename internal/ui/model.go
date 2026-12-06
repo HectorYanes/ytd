@@ -6,9 +6,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -31,6 +34,10 @@ type Options struct {
 	Analyze       AnalyzeFunc
 	Seed          []format.Job // pre-analyzed rows, used by tests
 	StatePath     string       // queue file; empty means the per-user default
+	SettingsPath  string       // settings file; empty means the per-user default
+	// DetectBrowsers is swapped out in tests so no test depends on the host's
+	// installed browsers. Nil probes the real filesystem, lazily.
+	DetectBrowsers func() []ytdlp.Browser
 }
 
 var (
@@ -102,6 +109,9 @@ type hitRegions struct {
 	muxed   panelHit
 	url     int
 	filter  int
+	// tabs holds the clickable x range of each top-level tab on the header
+	// line: [page][0] is the first column, [page][1] the one past the end.
+	tabs [2][2]int
 }
 
 // Model is the whole application state.
@@ -110,6 +120,7 @@ type Model struct {
 	mergeFormat   string
 	maxConcurrent int
 	ffmpeg        string
+	ffmpegOrigin  string
 	nativeMerge   bool
 	ytdlpOrigin   string
 	jsRuntime     string
@@ -154,26 +165,35 @@ type Model struct {
 	notice   string
 	noticeAt time.Time
 
-	manager   *ytdlp.Manager
-	store     *store.Store
-	dirty     bool
-	updates   chan format.Job
-	logs      chan managerLog
-	pending   map[int]bool
-	analyzeFn AnalyzeFunc
-	initCmds  []tea.Cmd
-	quitting  bool
+	manager *ytdlp.Manager
+	store   *store.Store
+	dirty   bool
+	updates chan format.Job
+	logs    chan managerLog
+	// installLogs carries the ffmpeg install progress out of its goroutine, so
+	// the log updates while the archive downloads and extracts.
+	installLogs      chan string
+	ffmpegInstalling bool
+	installCancel    context.CancelFunc
+	pending          map[int]bool
+	analyzeFn        AnalyzeFunc
+	initCmds         []tea.Cmd
+	quitting         bool
+
+	// The settings page is its own top-level tab; its state lives here so the
+	// queue keeps running while it is open.
+	page           page
+	settingsPath   string
+	cookiesBrowser string
+	// cookiesMu guards cookiesBrowser against the analysis goroutine reading it
+	// while the settings page changes it.
+	cookiesMu      sync.RWMutex
+	detectBrowsers func() []ytdlp.Browser
+	settings       settingsState
 }
 
 // New builds the model; Init returns the commands it queues.
 func New(options Options) *Model {
-	if options.OutDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "."
-		}
-		options.OutDir = home + "/Downloads"
-	}
 	if options.MaxConcurrent < 1 {
 		options.MaxConcurrent = 1
 	}
@@ -181,11 +201,29 @@ func New(options Options) *Model {
 	if mergeFormat == "" {
 		mergeFormat = ytdlp.DetectUserMergeFormat()
 	}
-	analyze := options.Analyze
-	if analyze == nil {
-		analyze = func(ctx context.Context, url string, flat bool) (ytdlp.AnalyzeResult, error) {
-			return ytdlp.Analyze(ctx, url, flat, 180*time.Second)
+
+	settingsPath := options.SettingsPath
+	if settingsPath == "" {
+		if path, err := store.SettingsPath(); err == nil {
+			settingsPath = path
 		}
+	}
+	saved, settingsWarning := store.LoadSettings(settingsPath)
+
+	outdir := options.OutDir
+	if outdir == "" {
+		outdir = saved.OutDir
+	}
+	if outdir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = "."
+		}
+		outdir = filepath.Join(home, "Downloads")
+	}
+	detectBrowsers := options.DetectBrowsers
+	if detectBrowsers == nil {
+		detectBrowsers = ytdlp.DetectBrowsers
 	}
 
 	urlInput := textinput.New()
@@ -196,24 +234,40 @@ func New(options Options) *Model {
 	filterInput.Placeholder = "filter: 1080, av1, opus, muxed…"
 	filterInput.Prompt = "/ "
 
+	ffmpegRes := ytdlp.ResolveFFmpeg()
+
 	m := &Model{
-		outdir:        options.OutDir,
-		mergeFormat:   mergeFormat,
-		maxConcurrent: options.MaxConcurrent,
-		ffmpeg:        ytdlp.DetectFFmpeg(),
-		nativeMerge:   ytdlp.NativeMergeEnabled(),
-		ytdlpOrigin:   "",
-		jsRuntime:     ytdlp.JSRuntime(ytdlp.RuntimeDirs()),
-		width:         100,
-		height:        32,
-		urlInput:      urlInput,
-		filterInput:   filterInput,
-		showLog:       true,
-		hideHLS:       false,
-		updates:       make(chan format.Job, 256),
-		logs:          make(chan managerLog, 256),
-		pending:       map[int]bool{},
-		analyzeFn:     analyze,
+		outdir:         outdir,
+		mergeFormat:    mergeFormat,
+		maxConcurrent:  options.MaxConcurrent,
+		ffmpeg:         ffmpegRes.Path,
+		ffmpegOrigin:   ffmpegRes.Origin,
+		nativeMerge:    ytdlp.NativeMergeEnabled(),
+		ytdlpOrigin:    "",
+		jsRuntime:      ytdlp.DenoRuntime(ytdlp.RuntimeDirs()),
+		width:          100,
+		height:         32,
+		urlInput:       urlInput,
+		filterInput:    filterInput,
+		showLog:        true,
+		hideHLS:        false,
+		updates:        make(chan format.Job, 256),
+		logs:           make(chan managerLog, 256),
+		installLogs:    make(chan string, 64),
+		pending:        map[int]bool{},
+		settingsPath:   settingsPath,
+		cookiesBrowser: saved.CookiesBrowser,
+		detectBrowsers: detectBrowsers,
+		settings:       newSettingsState(outdir),
+	}
+	if options.Analyze == nil {
+		// Read the browser on every call: the settings page can change it while
+		// the app is running, and the next analysis must honor the new value.
+		m.analyzeFn = func(ctx context.Context, url string, flat bool) (ytdlp.AnalyzeResult, error) {
+			return ytdlp.AnalyzeWith(ctx, url, flat, 180*time.Second, m.cookiesSnapshot())
+		}
+	} else {
+		m.analyzeFn = options.Analyze
 	}
 
 	statePath := options.StatePath
@@ -256,6 +310,7 @@ func New(options Options) *Model {
 	}
 	m.manager.MergeFormat = m.mergeFormat
 	m.manager.FFmpegPath = m.ffmpeg
+	m.manager.SetCookiesBrowser(m.cookiesBrowser)
 	if options.Spawn != nil {
 		m.manager.Spawn = options.Spawn
 	}
@@ -279,7 +334,10 @@ func New(options Options) *Model {
 		m.writeLog("warn", "YTD_NATIVE_MERGE is set: ytd merges MP4 video+audio in Go and skips metadata/thumbnail embedding.")
 	}
 	if m.jsRuntime == "" {
-		m.writeLog("warn", "No JavaScript runtime found: YouTube will not list formats. Install deno or node, or run ytd --update.")
+		m.writeLog("warn", "No deno runtime found: YouTube will not list formats. Run ytd --update to install it.")
+	}
+	if settingsWarning != "" {
+		m.writeLog("warn", settingsWarning)
 	}
 	if m.store != nil {
 		if restored.Warning != "" {
@@ -290,13 +348,23 @@ func New(options Options) *Model {
 		}
 		if len(restored.Resume) > 0 {
 			resumable := make([]format.Job, 0, len(restored.Resume))
+			blocked := 0
 			for _, uid := range restored.Resume {
-				if job := m.jobByUID(uid); job != nil {
-					resumable = append(resumable, *job)
+				job := m.jobByUID(uid)
+				if job == nil {
+					continue
 				}
+				if m.needsFFmpeg(job) {
+					blocked++
+					continue
+				}
+				resumable = append(resumable, *job)
 			}
 			if queued := m.manager.Submit(resumable...); queued > 0 {
 				m.writeLog("dim", fmt.Sprintf("resuming %d download(s)", queued))
+			}
+			if blocked > 0 {
+				m.writeLog("warn", fmt.Sprintf("%d resume(s) need ffmpeg (Ajustes → Complementos); not started.", blocked))
 			}
 		}
 	}
@@ -316,7 +384,7 @@ func (m *Model) nextUID() int {
 
 // Init focuses the URL bar and starts the manager pump.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.urlInput.Focus(), m.waitUpdate(), m.waitLog()}
+	cmds := []tea.Cmd{m.urlInput.Focus(), m.waitUpdate(), m.waitLog(), m.waitInstallLog()}
 	if m.store != nil {
 		cmds = append(cmds, m.flushCmd())
 	}
@@ -342,6 +410,12 @@ type analyzeMsg struct {
 	result ytdlp.AnalyzeResult
 	err    error
 }
+
+// installLog is one progress line from the ffmpeg install goroutine.
+type installLog struct{ line string }
+
+// ffmpegInstallMsg is the final result of an ffmpeg install.
+type ffmpegInstallMsg struct{ err error }
 
 type noticeExpired struct{ at time.Time }
 
@@ -402,6 +476,17 @@ func (m *Model) waitLog() tea.Cmd {
 	}
 }
 
+// waitInstallLog pumps the ffmpeg install progress.
+func (m *Model) waitInstallLog() tea.Cmd {
+	return func() tea.Msg {
+		line, ok := <-m.installLogs
+		if !ok {
+			return nil
+		}
+		return installLog{line: line}
+	}
+}
+
 func (m *Model) analyzeCmd(uid int, url string) tea.Cmd {
 	analyze := m.analyzeFn
 	return func() tea.Msg {
@@ -423,6 +508,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = typed.Width, typed.Height
 		m.urlInput.Width = max(20, typed.Width-6)
 		m.filterInput.Width = max(20, typed.Width-30)
+		m.settings.outdirInput.Width = max(20, typed.Width-8)
 		return m, nil
 
 	case managerMsg:
@@ -432,6 +518,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case managerLog:
 		m.writeLog("dim", fmt.Sprintf("#%d %s", typed.uid, typed.line))
 		return m, m.waitLog()
+
+	case installLog:
+		m.writeLog("dim", typed.line)
+		return m, m.waitInstallLog()
+
+	case ffmpegInstallMsg:
+		return m, m.handleFFmpegInstalled(typed.err)
 
 	case analyzeMsg:
 		delete(m.pending, typed.uid)
@@ -605,9 +698,36 @@ func (m *Model) expandPlaylist(job *format.Job, info format.Info) []tea.Cmd {
 // keys
 // ---------------------------------------------------------------------------
 
+// readClipboard is the clipboard source behind Ctrl+V; tests replace it.
+var readClipboard = clipboard.ReadAll
+
+// pasteClipboardCmd reads the clipboard and replays it as a paste key event, so
+// the focused text input inserts it with its own sanitizing and cursor handling.
+// The textinput's own Ctrl+V returns a private message this model never sees, so
+// the shortcut is routed here instead.
+func pasteClipboardCmd() tea.Cmd {
+	return func() tea.Msg {
+		text, err := readClipboard()
+		if err != nil || text == "" {
+			return nil
+		}
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true}
+	}
+}
+
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if m.editor != nil {
 		return m.handleEditorKey(msg)
+	}
+	if m.page == pageSettings {
+		return m.handleSettingsKey(msg)
+	}
+	switch msg.String() {
+	case "f2", "alt+2":
+		m.openPage(pageSettings)
+		return nil
+	case "f1", "alt+1":
+		return nil
 	}
 	switch m.area {
 	case areaURL:
@@ -618,6 +738,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			if m.urlInput.Value() == "" {
 				return m.quit()
 			}
+		case "ctrl+v":
+			return pasteClipboardCmd()
 		case "enter":
 			raw := strings.TrimSpace(m.urlInput.Value())
 			if raw == "" {
@@ -644,6 +766,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return cmd
 	case areaFilter:
 		switch msg.String() {
+		case "ctrl+v":
+			return pasteClipboardCmd()
 		case "esc", "enter":
 			m.setArea(areaQueue)
 			return nil
@@ -672,6 +796,18 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		}
 	}
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return nil
+	}
+	if msg.Y == 0 {
+		for _, target := range []page{pageDownloads, pageSettings} {
+			region := m.hit.tabs[target]
+			if region[1] > region[0] && msg.X >= region[0] && msg.X < region[1] {
+				m.openPage(target)
+				return nil
+			}
+		}
+	}
+	if m.page == pageSettings {
 		return nil
 	}
 	switch {
@@ -1043,6 +1179,10 @@ func (m *Model) download() tea.Cmd {
 		return nil
 	}
 	m.ensureSelection(job)
+	if m.needsFFmpeg(job) {
+		m.blockOnMissingFFmpeg()
+		return nil
+	}
 	if m.manager.Submit(*job) > 0 {
 		m.showLog = true
 		m.writeLog("dim", "queued "+job.Label(50))
@@ -1052,16 +1192,28 @@ func (m *Model) download() tea.Cmd {
 
 func (m *Model) startAll() tea.Cmd {
 	var pending []format.Job
+	blocked := 0
 	for _, job := range m.jobs {
 		switch job.Status {
 		case format.Loaded, format.Error, format.Cancelled:
 			m.ensureSelection(&job)
+			if m.needsFFmpeg(&job) {
+				blocked++
+				continue
+			}
 			pending = append(pending, job)
 		}
 	}
 	if len(pending) == 0 {
+		if blocked > 0 {
+			m.blockOnMissingFFmpeg()
+			return nil
+		}
 		m.notify("Nothing pending.")
 		return nil
+	}
+	if blocked > 0 {
+		m.writeLog("warn", fmt.Sprintf("%d fila(s) WebM/MKV se omitieron: necesitan ffmpeg (Ajustes → Complementos).", blocked))
 	}
 	added := m.manager.Submit(pending...)
 	m.showLog = true
@@ -1085,6 +1237,35 @@ func (m *Model) defaultSelection(formats []format.Fmt) (string, string) {
 		return format.DefaultMP4Selection(formats)
 	}
 	return format.DefaultSelection(formats, "")
+}
+
+// needsFFmpeg reports whether this row needs ffmpeg to merge its separate
+// streams into the configured container while no ffmpeg is available. A muxed
+// or single stream, or a pair the pure-Go muxer handles, does not need it.
+func (m *Model) needsFFmpeg(job *format.Job) bool {
+	if m.ffmpeg != "" {
+		return false
+	}
+	return job.HasSeparateStreams() && !job.NativeMP4Merge(m.mergeFormat)
+}
+
+// missingFFmpegHint tells the user how to unblock a pair that needs ffmpeg,
+// pointing at the Complementos row and, when the container allows it, MP4.
+func (m *Model) missingFFmpegHint(container string) string {
+	if family := format.ContainerFamily(container); family != "" && family != "mp4" {
+		return "tu contenedor es " + family + ": hace falta ffmpeg para mergear. " +
+			"Andá a Ajustes → Complementos y descargalo."
+	}
+	return "este par no se puede mergear sin ffmpeg: andá a Ajustes → Complementos " +
+		"y descargalo, o elegí un formato MP4."
+}
+
+// blockOnMissingFFmpeg reports why a download did not start, in the log and the
+// notice, so the user can act instead of seeing a silent failure.
+func (m *Model) blockOnMissingFFmpeg() {
+	hint := m.missingFFmpegHint(m.mergeFormat)
+	m.notify(hint)
+	m.writeLog("warn", "ffmpeg: "+hint)
 }
 
 func (m *Model) cancelJob() tea.Cmd {

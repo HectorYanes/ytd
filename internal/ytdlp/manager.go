@@ -3,6 +3,7 @@ package ytdlp
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -84,13 +85,18 @@ type Manager struct {
 	// FFmpegPath is the ffmpeg found on PATH; empty means the machine has none.
 	FFmpegPath string
 	// NativeMerge forces the pure-Go muxer even when ffmpeg exists. It is off
-	// unless YTD_NATIVE_MERGE is set, so existing installs keep their
-	// ffmpeg-based behavior (metadata and thumbnail embedding included).
+	// unless YTD_NATIVE_MERGE is set.
 	NativeMerge bool
+	// UserPostProcessing is true when the user's yt-dlp config asks for
+	// postprocessing the pure-Go merge cannot do (metadata, thumbnail,
+	// subtitles, fixup…). With ffmpeg available, such a config keeps the
+	// classic merge so nothing requested is silently dropped.
+	UserPostProcessing bool
 	// Merge joins a video and an audio file; tests replace it with a fake.
 	Merge func(videoPath, audioPath, outPath string) error
 
 	mu          sync.Mutex
+	cookies     string
 	jobs        map[int]*format.Job
 	running     map[int]context.CancelFunc
 	queued      map[int]bool
@@ -111,17 +117,18 @@ func NewManager(outDir string, maxConcurrent int, onUpdate func(format.Job)) *Ma
 		maxConcurrent = 1
 	}
 	return &Manager{
-		OutDir:        outDir,
-		MaxConcurrent: maxConcurrent,
-		OnUpdate:      onUpdate,
-		MergeFormat:   DetectUserMergeFormat(),
-		FFmpegPath:    DetectFFmpeg(),
-		NativeMerge:   NativeMergeEnabled(),
-		Merge:         remux.MergeMP4,
-		jobs:          map[int]*format.Job{},
-		running:       map[int]context.CancelFunc{},
-		queued:        map[int]bool{},
-		sem:           make(chan struct{}, maxConcurrent),
+		OutDir:             outDir,
+		MaxConcurrent:      maxConcurrent,
+		OnUpdate:           onUpdate,
+		MergeFormat:        DetectUserMergeFormat(),
+		FFmpegPath:         DetectFFmpeg(),
+		NativeMerge:        NativeMergeEnabled(),
+		UserPostProcessing: DetectUserPostProcessing(),
+		Merge:              remux.MergeMP4,
+		jobs:               map[int]*format.Job{},
+		running:            map[int]context.CancelFunc{},
+		queued:             map[int]bool{},
+		sem:                make(chan struct{}, maxConcurrent),
 	}
 }
 
@@ -188,7 +195,12 @@ func (m *Manager) run(uid int) {
 		}
 	}
 	if err == nil {
-		err = m.download(ctx, uid, job, prefix)
+		m.mu.Lock()
+		outDir := m.OutDir
+		cookies := m.cookies
+		m.mu.Unlock()
+		prefix = withCookies(prefix, cookies)
+		err = m.download(ctx, uid, job, prefix, outDir)
 	}
 
 	m.mu.Lock()
@@ -221,23 +233,72 @@ func (m *Manager) run(uid int) {
 	m.emit(uid)
 }
 
-// download chooses how this row is fetched: the pure-Go merge when ffmpeg is
-// missing (or the user forced it) and the pair is MP4-compatible, the classic
-// yt-dlp merge otherwise.
-func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string) error {
+// SetOutDir changes where subsequent downloads land. The UI calls it when the
+// user edits the output directory in the settings page.
+func (m *Manager) SetOutDir(dir string) {
+	m.mu.Lock()
+	m.OutDir = dir
+	m.mu.Unlock()
+}
+
+// SetCookiesBrowser changes the browser yt-dlp reads cookies from. An empty
+// name leaves the user's config in charge.
+func (m *Manager) SetCookiesBrowser(browser string) {
+	m.mu.Lock()
+	m.cookies = browser
+	m.mu.Unlock()
+}
+
+// CookiesBrowser reports the browser currently configured, for the UI and for
+// tests that assert the setting reached the manager.
+func (m *Manager) CookiesBrowser() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cookies
+}
+
+// SetFFmpegPath updates the ffmpeg later downloads will use. It is safe to call
+// while jobs run; a download reads the path once when it starts.
+func (m *Manager) SetFFmpegPath(path string) {
+	m.mu.Lock()
+	m.FFmpegPath = path
+	m.mu.Unlock()
+}
+
+// download chooses how this row is fetched: the pure-Go merge first for
+// MP4-compatible pairs (always when ffmpeg is missing or forced), falling back
+// to yt-dlp's classic ffmpeg merge when the muxer cannot handle the files. A
+// config that asks for postprocessing the muxer cannot do keeps the classic
+// path so nothing is silently dropped.
+func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string, outDir string) error {
+	m.mu.Lock()
+	ffmpegPath := m.FFmpegPath
+	m.mu.Unlock()
+
 	mergeable := job.NativeMP4Merge(m.MergeFormat)
-	if mergeable && (m.NativeMerge || m.FFmpegPath == "") {
-		return m.hybridDownload(ctx, uid, job, prefix)
+	forced := m.NativeMerge || ffmpegPath == ""
+	if mergeable && (forced || !m.UserPostProcessing) {
+		err := m.hybridDownload(ctx, uid, job, prefix, outDir)
+		if err == nil {
+			return nil
+		}
+		var mergeErr mergeFailure
+		if ffmpegPath == "" || !errors.As(err, &mergeErr) {
+			return err
+		}
+		if m.OnLine != nil {
+			m.OnLine(uid, "native merge failed, retrying through ffmpeg: "+mergeErr.Error())
+		}
 	}
-	if job.HasSeparateStreams() && m.FFmpegPath == "" {
+	if job.HasSeparateStreams() && ffmpegPath == "" {
 		return fmt.Errorf(
 			"merging %s + %s into %s needs ffmpeg, which is not installed; pick a muxed format or install ffmpeg",
 			job.VideoID, job.AudioID, familyOrMP4(m.MergeFormat))
 	}
 
-	cmd := DownloadCommand(prefix, *job, m.OutDir)
-	if m.FFmpegPath == "" {
-		cmd = NeutralDownloadCommand(prefix, *job, m.OutDir)
+	cmd := DownloadCommand(prefix, *job, outDir)
+	if ffmpegPath == "" {
+		cmd = NeutralDownloadCommand(prefix, *job, outDir)
 	}
 	sink := &lineSink{manager: m, uid: uid}
 	return m.execute(ctx, uid, cmd,
@@ -260,7 +321,7 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 
 // hybridDownload fetches the video and the audio as two single-stream runs and
 // merges them in Go, reporting one weighted percent for the pair.
-func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, prefix []string) error {
+func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, prefix []string, outDir string) error {
 	sink := &lineSink{manager: m, uid: uid}
 	weights := mergeWeightsFor(job)
 	var videoPath, audioPath string
@@ -281,7 +342,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 	}()
 
 	alreadyDownloaded := false
-	err := m.execute(ctx, uid, StreamCommand(prefix, *job, m.OutDir, job.VideoID),
+	err := m.execute(ctx, uid, StreamCommand(prefix, *job, outDir, job.VideoID),
 		func(progress Progress) {
 			job.Percent = progress.Percent * weights.video
 			job.Speed = progress.Speed
@@ -313,7 +374,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 	}
 	m.emit(uid)
 
-	err = m.execute(ctx, uid, StreamCommand(prefix, *job, m.OutDir, job.AudioID),
+	err = m.execute(ctx, uid, StreamCommand(prefix, *job, outDir, job.AudioID),
 		func(progress Progress) {
 			job.Percent = weights.video*100 + progress.Percent*weights.audio
 			job.Speed = progress.Speed
@@ -346,7 +407,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 		merge = remux.MergeMP4
 	}
 	if err := merge(videoPath, audioPath, merged); err != nil {
-		return fmt.Errorf("merge video and audio: %w", err)
+		return mergeFailure{err: err}
 	}
 	if err := replaceFile(merged, videoPath); err != nil {
 		return err
@@ -495,6 +556,15 @@ func (m *Manager) forwardLine(uid int, line string, forwarded int, last string) 
 	m.OnLine(uid, line)
 	return forwarded + 1, line
 }
+
+// mergeFailure wraps an error from the pure-Go muxer so the pool can tell it
+// from a download failure and retry through ffmpeg when one is available.
+type mergeFailure struct {
+	err error
+}
+
+func (e mergeFailure) Error() string { return "merge video and audio: " + e.err.Error() }
+func (e mergeFailure) Unwrap() error { return e.err }
 
 type exitFailure struct {
 	message string
