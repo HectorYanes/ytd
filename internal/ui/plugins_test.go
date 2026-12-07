@@ -13,7 +13,10 @@ func TestSettingsShowsThePluginsRow(t *testing.T) {
 	model := newModel(t, Options{})
 	press(model, "f2")
 	view := model.View()
-	if !strings.Contains(view, "complementos") || !strings.Contains(view, "ffmpeg") {
+	// The row value names ffmpeg only when it is installed or its origin is
+	// printed, so assert on the section and the install action instead: both
+	// render on every machine, with or without ffmpeg.
+	if !strings.Contains(view, "complementos") || !strings.Contains(view, "instalado") {
 		t.Fatalf("settings should show the Complementos section:\n%s", view)
 	}
 

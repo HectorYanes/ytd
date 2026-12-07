@@ -425,6 +425,10 @@ func TestAudioTableFallsBackWhenNothingIsCompatible(t *testing.T) {
 
 func TestResetRestoresTheDefaultSelection(t *testing.T) {
 	model := newModel(t, Options{})
+	// A CI runner without ffmpeg takes the MP4/AAC default path. Pin the ffmpeg
+	// state so the test asserts the same selection on every machine.
+	model.ffmpeg = "ffmpeg"
+	model.nativeMerge = false
 	analyzedRow(t, model, "https://example.test/a")
 	model.jobs[0].VideoID, model.jobs[0].AudioID = "18", ""
 	press(model, "r")
@@ -971,6 +975,10 @@ func TestQueueColumnsShowLiveTransferOnlyWhileDownloading(t *testing.T) {
 func TestMainColumnKeepsOnlyThePanels(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
+	// Startup warnings depend on the host (deno, ffmpeg) and can legitimately
+	// mention "formats" in the log panel. This test is about the main column,
+	// so drop the log before rendering instead of matching words across both.
+	model.logLines = nil
 	view := model.View()
 	for _, gone := range []string{"saves to", "formats", "still downloading", "video:"} {
 		if strings.Contains(view, gone) {
