@@ -17,11 +17,11 @@ import (
 // --cookies-from-browser in the user's config, which is what makes the setting
 // effective without editing that file.
 func CookieArgs(browser string) []string {
-	browser = strings.TrimSpace(browser)
-	if browser == "" {
+	arg := CookieBrowserArg(browser)
+	if arg == "" {
 		return nil
 	}
-	return []string{"--cookies-from-browser", browser}
+	return []string{"--cookies-from-browser", arg}
 }
 
 // withCookies appends the cookie flags without mutating the caller's slice.
@@ -33,6 +33,21 @@ func withCookies(args []string, browser string) []string {
 	out := make([]string, 0, len(args)+len(extra))
 	out = append(out, args...)
 	return append(out, extra...)
+}
+
+func cookieDBLocked(message string) bool {
+	lower := strings.ToLower(message)
+	return strings.Contains(lower, "could not copy") && strings.Contains(lower, "cookie database")
+}
+
+// explainDownloadError adds actionable guidance for the known Windows
+// Chromium cookie-database lock (yt-dlp/yt-dlp#7271). Other errors pass through.
+func explainDownloadError(message, browser string) string {
+	if browser == "" || !cookieDBLocked(message) {
+		return message
+	}
+	name := BrowserLabel(browser)
+	return message + " — " + name + " tiene la base de cookies bloqueada. Cerrá el navegador por completo (incluido el segundo plano) y reintentá, o exportá las cookies a un archivo y usá --cookies en la config de yt-dlp."
 }
 
 // AnalyzeCommand is the `-J` invocation for one URL.
@@ -172,7 +187,7 @@ func AnalyzeWith(ctx context.Context, url string, flat bool, timeout time.Durati
 	errText := strings.TrimSpace(stderr.String())
 	info, formats, decodeErr := DecodeInfo(payload, errText, code)
 	if decodeErr != nil {
-		return AnalyzeResult{}, decodeErr
+		return AnalyzeResult{}, fmt.Errorf("%s", explainDownloadError(decodeErr.Error(), browser))
 	}
 	return AnalyzeResult{Info: info, Formats: formats, Warnings: errText}, nil
 }

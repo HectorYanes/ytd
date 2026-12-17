@@ -85,14 +85,50 @@ func TestDetectBrowsersReturnsNothingWhenNoBrowserIsInstalled(t *testing.T) {
 	}
 }
 
-func TestDetectBrowsersUsesYtDlpNames(t *testing.T) {
+func TestDetectBrowsersUsesSupportedNames(t *testing.T) {
 	valid := map[string]bool{
 		"chrome": true, "chromium": true, "firefox": true, "edge": true,
 		"brave": true, "opera": true, "safari": true, "vivaldi": true,
+		"opera_gx": true, // ytd alias mapped to yt-dlp's opera + GX profile path
 	}
 	for _, probe := range browserProbes {
 		if !valid[probe.Name] {
-			t.Errorf("probe %q is not a yt-dlp browser name", probe.Name)
+			t.Errorf("probe %q is not a supported browser name", probe.Name)
 		}
+	}
+}
+
+func TestDetectBrowsersFindsOperaGX(t *testing.T) {
+	want := "C:/Users/helen/AppData/Roaming/Opera Software/Opera GX Stable"
+	exists := func(path string) bool { return path == want }
+	env := map[string]string{
+		"APPDATA":      `C:\Users\helen\AppData\Roaming`,
+		"LOCALAPPDATA": `C:\Users\helen\AppData\Local`,
+		"USERPROFILE":  `C:\Users\helen`,
+	}
+	got := detectBrowsers(`C:\Users\helen`, env,
+		func(string) (string, error) { return "", errors.New("not found") }, exists)
+	if names := browserNames(got); names != "opera_gx" {
+		t.Errorf("browsers = %q, want opera_gx", names)
+	}
+}
+
+func TestResolveCookieBrowserArgMapsOperaGX(t *testing.T) {
+	env := map[string]string{"APPDATA": `C:\Users\helen\AppData\Roaming`}
+	home := `C:\Users\helen`
+	isDir := func(path string) bool {
+		return path == "C:/Users/helen/AppData/Roaming/Opera Software/Opera GX Stable"
+	}
+	got := resolveCookieBrowserArgWith("opera_gx", home, env, isDir)
+	want := "opera:C:/Users/helen/AppData/Roaming/Opera Software/Opera GX Stable"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestResolveCookieBrowserArgPassesThroughRegularBrowsers(t *testing.T) {
+	got := resolveCookieBrowserArgWith("edge", "/home/u", map[string]string{}, func(string) bool { return false })
+	if got != "edge" {
+		t.Fatalf("got %q, want edge", got)
 	}
 }

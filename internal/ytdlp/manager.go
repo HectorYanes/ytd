@@ -194,11 +194,11 @@ func (m *Manager) run(uid int) {
 			prefix = resolution.Prefix
 		}
 	}
+	m.mu.Lock()
+	outDir := m.OutDir
+	cookies := m.cookies
+	m.mu.Unlock()
 	if err == nil {
-		m.mu.Lock()
-		outDir := m.OutDir
-		cookies := m.cookies
-		m.mu.Unlock()
 		prefix = withCookies(prefix, cookies)
 		err = m.download(ctx, uid, job, prefix, outDir)
 	}
@@ -220,6 +220,7 @@ func (m *Manager) run(uid int) {
 		if lastError == "" {
 			lastError = err.Error()
 		}
+		lastError = explainDownloadError(lastError, cookies)
 		m.mu.Lock()
 		job.Status = format.Error
 		job.Error = truncate(lastError, 2000)

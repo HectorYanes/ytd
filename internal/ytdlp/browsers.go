@@ -104,11 +104,72 @@ var browserProbes = []browserProbe{
 		},
 	},
 	{
+		Name: "opera_gx", Label: "Opera GX",
+		Binaries: []string{"opera-gx"},
+		Paths: []string{
+			"{localappdata}/Programs/Opera GX/opera.exe",
+			"{localappdata}/Programs/Opera GX/launcher.exe",
+			"{appdata}/Opera Software/Opera GX Stable",
+			"/Applications/Opera GX.app/Contents/MacOS/Opera",
+			"{home}/Applications/Opera GX.app/Contents/MacOS/Opera",
+			"{home}/.config/opera-gx",
+			"{home}/.var/app/com.opera.OperaGX/config/opera-gx",
+		},
+	},
+	{
 		Name: "safari", Label: "Safari",
 		Paths: []string{
 			"/Applications/Safari.app/Contents/MacOS/Safari",
 		},
 	},
+}
+
+func operaGXProfileDirWith(home string, env map[string]string, isDir func(string) bool) string {
+	roaming := firstNonEmptyString(env["APPDATA"], env["AppData"])
+	if roaming == "" && home != "" {
+		roaming = home + "/AppData/Roaming"
+	}
+	candidates := []string{}
+	if roaming != "" {
+		candidates = append(candidates, normalizePath(roaming+"/Opera Software/Opera GX Stable"))
+	}
+	if home != "" {
+		candidates = append(candidates,
+			normalizePath(home+"/Library/Application Support/com.operasoftware.OperaGX"),
+			normalizePath(home+"/.config/opera-gx"),
+		)
+	}
+	for _, candidate := range candidates {
+		if candidate != "" && isDir(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func resolveCookieBrowserArgWith(browser, home string, env map[string]string, isDir func(string) bool) string {
+	browser = strings.TrimSpace(browser)
+	switch browser {
+	case "":
+		return ""
+	case "opera_gx":
+		if path := operaGXProfileDirWith(home, env, isDir); path != "" {
+			return "opera:" + path
+		}
+		return "opera"
+	default:
+		return browser
+	}
+}
+
+// CookieBrowserArg maps a ytd browser name to the value yt-dlp expects for
+// --cookies-from-browser. Opera GX is detected as its own entry but yt-dlp only
+// knows "opera", so we point it at the GX profile directory.
+func CookieBrowserArg(browser string) string {
+	return resolveCookieBrowserArgWith(browser, HomeDir(), EnvironMap(), func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.IsDir()
+	})
 }
 
 // BrowserLabel is the human name for a yt-dlp browser identifier. An unknown
