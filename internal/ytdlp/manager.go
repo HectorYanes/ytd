@@ -301,16 +301,30 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 	if ffmpegPath == "" {
 		cmd = NeutralDownloadCommand(prefix, *job, outDir)
 	}
+	weights := mergeWeightsFor(job)
+	separate := job.HasSeparateStreams()
+	seenStream, stage := false, 0
 	sink := &lineSink{manager: m, uid: uid}
 	return m.execute(ctx, uid, cmd,
 		func(progress Progress) {
-			job.Percent = progress.Percent
+			percent := progress.Percent
+			if separate {
+				percent = weightedPercent(weights, stage, progress.Percent)
+			}
+			job.Percent = percent
 			job.Speed = progress.Speed
 			job.ETA = progress.ETA
 			job.Size = progress.Size
 		},
 		func(line string) {
-			if destination := destinationPath(line); destination != "" {
+			destination := destinationPath(line)
+			if separate && (destination != "" || alreadyDownloadedPath(line) != "") {
+				if seenStream {
+					stage = 1
+				}
+				seenStream = true
+			}
+			if destination != "" {
 				job.Path = destination
 			}
 			if merged := mergedPath(line); merged != "" {
@@ -345,7 +359,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 	alreadyDownloaded := false
 	err := m.execute(ctx, uid, StreamCommand(prefix, *job, outDir, job.VideoID),
 		func(progress Progress) {
-			job.Percent = progress.Percent * weights.video
+			job.Percent = weightedPercent(weights, 0, progress.Percent)
 			job.Speed = progress.Speed
 			job.ETA = progress.ETA
 			job.Size = progress.Size
@@ -377,7 +391,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 
 	err = m.execute(ctx, uid, StreamCommand(prefix, *job, outDir, job.AudioID),
 		func(progress Progress) {
-			job.Percent = weights.video*100 + progress.Percent*weights.audio
+			job.Percent = weightedPercent(weights, 1, progress.Percent)
 			job.Speed = progress.Speed
 			job.ETA = progress.ETA
 			job.Size = progress.Size
@@ -479,9 +493,25 @@ func (s *lineSink) forward(line string) {
 	s.forwarded, s.last = s.manager.forwardLine(s.uid, line, s.forwarded, s.last)
 }
 
-// mergeWeights splits the single progress bar between the two downloads by
+// streamWeights splits the single progress bar between a video and an audio
+// stream. The two add up to 1.
+type streamWeights struct {
+	video float64
+	audio float64
+}
+
+// weightedPercent maps one stream's percentage into the pair's overall
+// percentage: stage 0 is the video (fetched first) and stage 1 is the audio.
+func weightedPercent(weights streamWeights, stage int, percent float64) float64 {
+	if stage == 0 {
+		return percent * weights.video
+	}
+	return weights.video*100 + percent*weights.audio
+}
+
+// mergeWeightsFor splits the single progress bar between the two downloads by
 // expected size, falling back to 80/20 when a size is unknown.
-func mergeWeightsFor(job *format.Job) struct{ video, audio float64 } {
+func mergeWeightsFor(job *format.Job) streamWeights {
 	var videoSize, audioSize int64
 	if video := job.Video(); video != nil && video.Size != nil {
 		videoSize = *video.Size
@@ -491,9 +521,9 @@ func mergeWeightsFor(job *format.Job) struct{ video, audio float64 } {
 	}
 	if videoSize > 0 && audioSize > 0 {
 		total := float64(videoSize + audioSize)
-		return struct{ video, audio float64 }{float64(videoSize) / total, float64(audioSize) / total}
+		return streamWeights{video: float64(videoSize) / total, audio: float64(audioSize) / total}
 	}
-	return struct{ video, audio float64 }{0.8, 0.2}
+	return streamWeights{video: 0.8, audio: 0.2}
 }
 
 // destinationPath extracts the file yt-dlp is writing.
