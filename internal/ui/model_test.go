@@ -24,12 +24,12 @@ func sizeOf(value int64) *int64 { return &value }
 
 func fixtureFormats() []format.Fmt {
 	return []format.Fmt{
-		{ID: "137", Ext: "mp4", Kind: format.Video, VCodec: "avc1.640028", Height: 1080, FPS: 30, TBR: 4400, Size: sizeOf(120), Available: true},
-		{ID: "399", Ext: "mp4", Kind: format.Video, VCodec: "av01.0.08M.08", Height: 1080, FPS: 60, TBR: 3000, Available: true},
-		{ID: "247", Ext: "webm", Kind: format.Video, VCodec: "vp9", Height: 720, FPS: 30, TBR: 1800, Available: true},
+		{ID: "137", Ext: "mp4", Kind: format.Video, VCodec: "avc1.640028", Height: 1080, Width: 1920, FPS: 30, TBR: 4400, Size: sizeOf(120), Available: true},
+		{ID: "399", Ext: "mp4", Kind: format.Video, VCodec: "av01.0.08M.08", Height: 1080, Width: 1920, FPS: 60, TBR: 3000, Available: true},
+		{ID: "247", Ext: "webm", Kind: format.Video, VCodec: "vp9", Height: 720, Width: 1280, FPS: 30, TBR: 1800, Available: true},
 		{ID: "140", Ext: "m4a", Kind: format.Audio, ACodec: "mp4a.40.2", ABR: 128, TBR: 128, Size: sizeOf(4), Available: true},
 		{ID: "251", Ext: "webm", Kind: format.Audio, ACodec: "opus", ABR: 160, TBR: 160, Available: true},
-		{ID: "18", Ext: "mp4", Kind: format.Muxed, VCodec: "avc1.42001E", ACodec: "mp4a.40.2", Height: 360, TBR: 700, Available: true},
+		{ID: "18", Ext: "mp4", Kind: format.Muxed, VCodec: "avc1.42001E", ACodec: "mp4a.40.2", Height: 360, Width: 640, TBR: 700, Available: true},
 		{ID: "sb0", Ext: "mhtml", Kind: format.Image, Note: "storyboard", Available: false},
 	}
 }
@@ -634,7 +634,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
 	view := model.View()
-	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1080p", "quit"} {
+	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1920 x 1080", "quit"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view is missing %q:\n%s", want, view)
 		}
@@ -1214,7 +1214,7 @@ func TestVideoAndMuxedTablesDropTheConstantColumns(t *testing.T) {
 		t.Fatalf("expected two table headers, got %d:\n%s", len(headers), model.View())
 	}
 	video, muxed := headers[0], headers[1]
-	for _, unwanted := range []string{"id", "ext", "acodec", "hdr"} {
+	for _, unwanted := range []string{"id", "ext", "acodec", "hdr", "note"} {
 		if strings.Contains(video, unwanted) {
 			t.Errorf("the video table still shows %q: %q", unwanted, video)
 		}
@@ -1224,9 +1224,16 @@ func TestVideoAndMuxedTablesDropTheConstantColumns(t *testing.T) {
 			t.Errorf("the video table lost %q: %q", want, video)
 		}
 	}
-	for _, unwanted := range []string{"id", "ext"} {
+	for _, unwanted := range []string{"id", "ext", "note"} {
 		if strings.Contains(muxed, unwanted) {
 			t.Errorf("the muxed table still shows %q: %q", unwanted, muxed)
+		}
+	}
+	for _, cols := range [][]colSpec{audioColumns(80), videoColumns(80), muxedColumns(80)} {
+		for _, c := range cols {
+			if c.key == "note" || c.title == "note" {
+				t.Errorf("a table still has a note column: %+v", cols)
+			}
 		}
 	}
 	if !strings.Contains(muxed, "acodec") || !strings.Contains(muxed, "vcodec") {
@@ -1707,4 +1714,120 @@ func TestEditorFormatChangeWhileDownloadingRestartsAfterTheOldProcessExits(t *te
 	if second := strings.Join(commands[1], " "); !strings.Contains(second, "-f 399+140") {
 		t.Errorf("the new format never ran: %v", commands[1])
 	}
+}
+
+// recordingSpawn records each spawned download and keeps it alive until its
+// context is cancelled, so a test can observe downloads in flight.
+type recordingSpawn struct {
+	mu       sync.Mutex
+	commands [][]string
+	started  chan struct{}
+}
+
+func newRecordingSpawn() *recordingSpawn {
+	return &recordingSpawn{started: make(chan struct{}, 8)}
+}
+
+func (r *recordingSpawn) spawn(ctx context.Context, cmd, env []string) (ytdlp.Proc, error) {
+	r.mu.Lock()
+	r.commands = append(r.commands, append([]string{}, cmd...))
+	r.mu.Unlock()
+	r.started <- struct{}{}
+	return &ctxProc{ctx: ctx, started: make(chan struct{})}, nil
+}
+
+func (r *recordingSpawn) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.commands)
+}
+
+func (r *recordingSpawn) command(index int) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.commands[index], " ")
+}
+
+// applyNextUpdate consumes one manager snapshot and applies it, like the
+// bubbletea loop does in the running app.
+func applyNextUpdate(t *testing.T, model *Model, want format.Status) {
+	t.Helper()
+	select {
+	case job := <-model.updates:
+		model.Update(managerMsg{job: job})
+		if job.Status != want {
+			t.Fatalf("snapshot status = %q, want %q", job.Status, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("no %q snapshot arrived (ui status %q)", want, model.jobs[0].Status)
+	}
+}
+
+func TestEditorFormatChangeOnAPausedRowWaitsForDownload(t *testing.T) {
+	spawn := newRecordingSpawn()
+	model := newModel(t, Options{OutDir: t.TempDir(), Spawn: spawn.spawn})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	model.jobs[0].VideoID, model.jobs[0].AudioID = "137", "140"
+
+	press(model, "d")
+	select {
+	case <-spawn.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first download never started")
+	}
+	applyNextUpdate(t, model, format.Downloading)
+
+	press(model, " ")
+	waitManager(t, model)
+	applyNextUpdate(t, model, format.Paused)
+
+	staging := model.manager.StagingDir(model.jobs[0].UID)
+	partial := filepath.Join(staging, "a.mp4.part")
+	if err := os.WriteFile(partial, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	press(model, "e")
+	editor := model.editor
+	if editor == nil {
+		t.Fatal("editor did not open on the paused row")
+	}
+	editor.videoSel = indexOfFormat(editor.video, "399")
+	press(model, "enter")
+
+	if model.jobs[0].Status != format.Loaded {
+		t.Errorf("status after the format change = %q, want loaded", model.jobs[0].Status)
+	}
+	if _, tracked := model.manager.Snapshot(model.jobs[0].UID); tracked {
+		t.Error("the manager still tracks the paused row: it would start downloading on its own")
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Error("the invalid partial survived the format change")
+	}
+	if got := spawn.count(); got != 1 {
+		t.Fatalf("spawned %d downloads before pressing d, want 1", got)
+	}
+	if strings.Contains(model.notice, "Already downloading") {
+		t.Errorf("notice = %q", model.notice)
+	}
+
+	press(model, "d")
+	select {
+	case <-spawn.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pressing d did not start the new selection")
+	}
+	if got := spawn.count(); got != 2 {
+		t.Fatalf("spawned %d downloads after pressing d, want 2", got)
+	}
+	if second := spawn.command(1); !strings.Contains(second, "-f 399") || strings.Contains(second, "-f 137") {
+		t.Errorf("the new format never ran: %s", second)
+	}
+	if strings.Contains(model.notice, "Already downloading") {
+		t.Errorf("notice after d = %q", model.notice)
+	}
+
+	model.manager.KillAll()
+	waitManager(t, model)
 }

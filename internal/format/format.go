@@ -118,24 +118,21 @@ func (f Fmt) ACodecName() string { return CodecName(f.ACodec) }
 // IsHLS reports whether the stream is served as an HLS playlist.
 func (f Fmt) IsHLS() bool { return strings.Contains(f.Protocol, hlsProtocol) }
 
-// Resolution is the label shown in the explorer: 1080p60, audio, image, —.
+// Resolution is the label shown in the explorer: width x height, audio, —.
 func (f Fmt) Resolution() string {
 	switch f.Kind {
 	case Audio:
 		return "audio"
 	case Image:
-		if f.Height > 0 {
-			return fmt.Sprintf("%dp", f.Height)
+		if f.Height > 0 || f.Width > 0 {
+			return fmt.Sprintf("%d x %d", f.Width, f.Height)
 		}
 		return "image"
 	}
-	if f.Height == 0 {
+	if f.Height == 0 && f.Width == 0 {
 		return "—"
 	}
-	if f.FPS > 30 {
-		return fmt.Sprintf("%dp%d", f.Height, int(f.FPS))
-	}
-	return fmt.Sprintf("%dp", f.Height)
+	return fmt.Sprintf("%d x %d", f.Width, f.Height)
 }
 
 // HDRLabel is the dynamic range tag, empty for SDR or unknown.

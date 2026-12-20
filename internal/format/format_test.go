@@ -16,7 +16,7 @@ const fixtureJSON = `{
   "webpage_url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
   "formats": [
     {"format_id": "sb0", "ext": "mhtml", "vcodec": "none", "acodec": "none",
-     "height": 180, "fps": 0.2, "protocol": "mhtml", "format_note": "storyboard"},
+     "height": 180, "width": 320, "fps": 0.2, "protocol": "mhtml", "format_note": "storyboard"},
     {"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2",
      "abr": 129.5, "tbr": 129.5, "filesize": 10271496, "protocol": "https",
      "format_note": "medium"},
@@ -111,10 +111,10 @@ func TestParseFormatsClassifiesKinds(t *testing.T) {
 func TestParseFormatsResolutionAndLabels(t *testing.T) {
 	rows := fixtureByID(t)
 	cases := []struct{ id, want string }{
-		{"299", "1080p60"},
-		{"18", "360p"},
+		{"299", "1920 x 1080"},
+		{"18", "640 x 360"},
 		{"140", "audio"},
-		{"sb0", "180p"},
+		{"sb0", "320 x 180"},
 	}
 	for _, c := range cases {
 		if got := rows[c.id].Resolution(); got != c.want {
@@ -135,6 +135,24 @@ func TestParseFormatsResolutionAndLabels(t *testing.T) {
 	}
 	if got := rows["299"].HDRLabel(); got != "" {
 		t.Errorf("SDR should have no label, got %q", got)
+	}
+}
+
+func TestResolutionReportsWidthByHeight(t *testing.T) {
+	cases := []struct {
+		name string
+		fmt  Fmt
+		want string
+	}{
+		{"portrait video", Fmt{Kind: Video, Height: 1920, Width: 1080, FPS: 30}, "1080 x 1920"},
+		{"landscape 60fps", Fmt{Kind: Video, Height: 1080, Width: 1920, FPS: 60}, "1920 x 1080"},
+		{"no dimensions", Fmt{Kind: Video}, "—"},
+		{"audio", Fmt{Kind: Audio}, "audio"},
+	}
+	for _, c := range cases {
+		if got := c.fmt.Resolution(); got != c.want {
+			t.Errorf("%s: resolution = %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
@@ -381,7 +399,7 @@ func TestJobLabelsAndSelector(t *testing.T) {
 	if got := job.Selector(); got != "299+140" {
 		t.Errorf("selector = %q", got)
 	}
-	if got := job.QualityLabel(); got != "1080p60 · h264" {
+	if got := job.QualityLabel(); got != "1920 x 1080 · h264" {
 		t.Errorf("quality = %q", got)
 	}
 	if got := job.AudioLabel(); got != "aac 130k" {
@@ -398,7 +416,7 @@ func TestJobLabelsAndSelector(t *testing.T) {
 	if got := job.AudioLabel(); got != "— (incluido)" {
 		t.Errorf("muxed audio = %q", got)
 	}
-	if got := job.QualityLabel(); got != "360p · h264 (muxed)" {
+	if got := job.QualityLabel(); got != "640 x 360 · h264 (muxed)" {
 		t.Errorf("muxed quality = %q", got)
 	}
 }

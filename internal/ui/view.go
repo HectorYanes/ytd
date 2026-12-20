@@ -529,21 +529,12 @@ func colsWidth(cols []colSpec) int {
 	return total + max(0, len(cols)-1)
 }
 
-// fitColumns keeps the columns that fit, dropping the least important ones from
-// the end (the note goes first) and handing any leftover room to the note.
+// fitColumns keeps the columns that fit, dropping the least important ones
+// from the end.
 func fitColumns(width int, cols []colSpec) []colSpec {
 	out := append([]colSpec(nil), cols...)
 	for len(out) > 3 && colsWidth(out) > width {
-		// Drop the last fixed column, keeping the note at the tail.
-		out = append(out[:len(out)-2], out[len(out)-1])
-	}
-	if last := len(out) - 1; out[last].key == "note" {
-		fixed := colsWidth(out) - out[last].width
-		if leftover := width - fixed - 1; leftover >= 10 {
-			out[last].width = leftover
-		} else {
-			out = out[:last]
-		}
+		out = out[:len(out)-1]
 	}
 	return out
 }
@@ -552,12 +543,11 @@ func fitColumns(width int, cols []colSpec) []colSpec {
 func videoColumns(width int) []colSpec {
 	return fitColumns(width, []colSpec{
 		{"sel", "sel", 3},
-		{"res", "res", 8},
+		{"res", "res", 11},
 		{"vcodec", "vcodec", 9},
 		{"fps", "fps", 4},
 		{"br", "br", 7},
 		{"size", "size", 8},
-		{"note", "note", 0},
 	})
 }
 
@@ -568,7 +558,6 @@ func audioColumns(width int) []colSpec {
 		{"acodec", "acodec", 9},
 		{"br", "br", 7},
 		{"size", "size", 8},
-		{"note", "note", 0},
 	})
 }
 
@@ -576,13 +565,12 @@ func audioColumns(width int) []colSpec {
 func muxedColumns(width int) []colSpec {
 	return fitColumns(width, []colSpec{
 		{"sel", "sel", 3},
-		{"res", "res", 8},
+		{"res", "res", 11},
 		{"vcodec", "vcodec", 9},
 		{"acodec", "acodec", 9},
 		{"fps", "fps", 4},
 		{"br", "br", 7},
 		{"size", "size", 8},
-		{"note", "note", 0},
 	})
 }
 
@@ -675,7 +663,7 @@ func (m *Model) formatRow(cols []colSpec, candidate format.Fmt, cursor, active b
 	parts := make([]string, len(cols))
 	for i, c := range cols {
 		text := raw[i]
-		if style, ok := m.formatCellStyle(c.key, candidate); ok {
+		if style, ok := formatCellStyle(c.key); ok {
 			text = style.Render(text)
 		}
 		parts[i] = text
@@ -698,13 +686,6 @@ func (m *Model) formatValues(candidate format.Fmt) map[string]string {
 			}
 		}
 	}
-	note := candidate.Note
-	if candidate.Language != "" {
-		note = strings.TrimSpace(note + " [" + candidate.Language + "]")
-	}
-	if problem := format.CompatibilityNote(candidate, m.mergeFormat); problem != "" {
-		note = strings.TrimSpace(note + " ⚠ " + problem)
-	}
 	return map[string]string{
 		"sel":    mark,
 		"res":    candidate.Resolution(),
@@ -713,19 +694,12 @@ func (m *Model) formatValues(candidate format.Fmt) map[string]string {
 		"fps":    fpsLabel(candidate),
 		"br":     format.HumanBitrate(candidate.TBR),
 		"size":   format.HumanSize(candidate.Size),
-		"note":   note,
 	}
 }
 
-func (m *Model) formatCellStyle(key string, candidate format.Fmt) (lipgloss.Style, bool) {
-	switch key {
-	case "sel":
+func formatCellStyle(key string) (lipgloss.Style, bool) {
+	if key == "sel" {
 		return selectionMark, true
-	case "note":
-		if problem := format.CompatibilityNote(candidate, m.mergeFormat); problem != "" {
-			return warnStyle, true
-		}
-		return dimStyle, true
 	}
 	return lipgloss.Style{}, false
 }

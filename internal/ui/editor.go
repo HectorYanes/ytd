@@ -147,6 +147,7 @@ func (m *Model) applyEditor() {
 	}
 
 	hadDownload := job.Status == format.Done || job.Status == format.Downloading || job.Status == format.Paused || job.Status == format.Error || job.Status == format.Cancelled
+	wasPaused := job.Status == format.Paused
 	job.VideoID = nextVideoID
 	job.AudioID = nextAudioID
 	if hadDownload {
@@ -164,6 +165,14 @@ func (m *Model) applyEditor() {
 		if m.needsFFmpeg(job) {
 			m.manager.Remove(job.UID)
 			m.blockOnMissingFFmpeg()
+			return
+		}
+		if wasPaused {
+			// The row was paused on purpose: the new selection makes the partial
+			// useless, so drop it and wait for an explicit download instead of
+			// resuming behind the user's back.
+			m.manager.Remove(job.UID)
+			m.writeLog("dim", "selection changed on a paused row; press d to download "+job.Label(50))
 			return
 		}
 		m.manager.Replace(*job)
