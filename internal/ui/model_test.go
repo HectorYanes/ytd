@@ -24,12 +24,12 @@ func sizeOf(value int64) *int64 { return &value }
 
 func fixtureFormats() []format.Fmt {
 	return []format.Fmt{
-		{ID: "137", Ext: "mp4", Kind: format.Video, VCodec: "avc1.640028", Height: 1080, FPS: 30, TBR: 4400, Size: sizeOf(120), Available: true},
-		{ID: "399", Ext: "mp4", Kind: format.Video, VCodec: "av01.0.08M.08", Height: 1080, FPS: 60, TBR: 3000, Available: true},
-		{ID: "247", Ext: "webm", Kind: format.Video, VCodec: "vp9", Height: 720, FPS: 30, TBR: 1800, Available: true},
+		{ID: "137", Ext: "mp4", Kind: format.Video, VCodec: "avc1.640028", Height: 1080, Width: 1920, FPS: 30, TBR: 4400, Size: sizeOf(120), Available: true},
+		{ID: "399", Ext: "mp4", Kind: format.Video, VCodec: "av01.0.08M.08", Height: 1080, Width: 1920, FPS: 60, TBR: 3000, Available: true},
+		{ID: "247", Ext: "webm", Kind: format.Video, VCodec: "vp9", Height: 720, Width: 1280, FPS: 30, TBR: 1800, Available: true},
 		{ID: "140", Ext: "m4a", Kind: format.Audio, ACodec: "mp4a.40.2", ABR: 128, TBR: 128, Size: sizeOf(4), Available: true},
 		{ID: "251", Ext: "webm", Kind: format.Audio, ACodec: "opus", ABR: 160, TBR: 160, Available: true},
-		{ID: "18", Ext: "mp4", Kind: format.Muxed, VCodec: "avc1.42001E", ACodec: "mp4a.40.2", Height: 360, TBR: 700, Available: true},
+		{ID: "18", Ext: "mp4", Kind: format.Muxed, VCodec: "avc1.42001E", ACodec: "mp4a.40.2", Height: 360, Width: 640, TBR: 700, Available: true},
 		{ID: "sb0", Ext: "mhtml", Kind: format.Image, Note: "storyboard", Available: false},
 	}
 }
@@ -634,7 +634,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
 	view := model.View()
-	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1080p", "quit"} {
+	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1920 x 1080", "quit"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view is missing %q:\n%s", want, view)
 		}
@@ -1214,7 +1214,7 @@ func TestVideoAndMuxedTablesDropTheConstantColumns(t *testing.T) {
 		t.Fatalf("expected two table headers, got %d:\n%s", len(headers), model.View())
 	}
 	video, muxed := headers[0], headers[1]
-	for _, unwanted := range []string{"id", "ext", "acodec", "hdr"} {
+	for _, unwanted := range []string{"id", "ext", "acodec", "hdr", "note"} {
 		if strings.Contains(video, unwanted) {
 			t.Errorf("the video table still shows %q: %q", unwanted, video)
 		}
@@ -1224,9 +1224,16 @@ func TestVideoAndMuxedTablesDropTheConstantColumns(t *testing.T) {
 			t.Errorf("the video table lost %q: %q", want, video)
 		}
 	}
-	for _, unwanted := range []string{"id", "ext"} {
+	for _, unwanted := range []string{"id", "ext", "note"} {
 		if strings.Contains(muxed, unwanted) {
 			t.Errorf("the muxed table still shows %q: %q", unwanted, muxed)
+		}
+	}
+	for _, cols := range [][]colSpec{audioColumns(80), videoColumns(80), muxedColumns(80)} {
+		for _, c := range cols {
+			if c.key == "note" || c.title == "note" {
+				t.Errorf("a table still has a note column: %+v", cols)
+			}
 		}
 	}
 	if !strings.Contains(muxed, "acodec") || !strings.Contains(muxed, "vcodec") {

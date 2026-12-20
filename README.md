@@ -11,17 +11,17 @@ source requires Go 1.26.5+.
 ```
 ┌ ytd — yt-dlp queue                                    out ~/Downloads
 │ › paste a URL (or several, space separated) and press Enter
-│ #  título               calidad       audio     estado        vel.   eta    tamaño
-│ 1  Big Buck Bunny 60fps 1080p60 · av1 opus 160k ███░░░ 42%   3.2MiB 00:42  4.1M
+│ #  título               calidad             audio     estado        vel.   eta    tamaño
+│ 1  Big Buck Bunny 60fps 1920 x 1080 · av1 opus 160k ███░░░ 42%   3.2MiB 00:42  4.1M
 │
 │ videos · 3
-│ sel res      vcodec fps  br    size
-│ V   399      1080p60  av1  60   3.0M  —
-│     137      1080p    h264 30   4.4M  —
+│ sel res         vcodec fps  br    size
+│ V   399         1920 x 1080 av1  60   3.0M  —
+│     137         1920 x 1080 h264 30   4.4M  —
 │
 │ muxed · 1
-│ sel res      vcodec acodec fps  br    size
-│     18       360p     h264   aac  30   700k  —
+│ sel res         vcodec acodec fps  br    size
+│     18          640 x 360   h264   aac  30   700k  —
 ```
 
 ## Install
