@@ -841,6 +841,108 @@ func TestManagerMergesStreamsInGoWithoutFFmpeg(t *testing.T) {
 	}
 }
 
+func TestManagerWeightsClassicMergeProgressByStreamSize(t *testing.T) {
+	outDir := t.TempDir()
+	onUpdate, updates := recorder()
+	manager := NewManager(outDir, 1, onUpdate)
+	manager.Prefix = []string{"yt-dlp"}
+	manager.FFmpegPath = "/usr/bin/ffmpeg"
+	manager.MergeFormat = "webm"
+	manager.NativeMerge = false
+	manager.UserPostProcessing = false
+	manager.Spawn = staticSpawn([]string{
+		"[download] Destination: " + filepath.Join(outDir, "a.f303.webm"),
+		"[download]  50.0% of 800B at 100B/s ETA 00:01",
+		"[download] 100% of 800B in 00:00:04 at 100B/s",
+		"[download] Destination: " + filepath.Join(outDir, "a.f251.webm"),
+		"[download]  50.0% of 200B at 100B/s ETA 00:01",
+		"[download] 100% of 200B in 00:00:01 at 100B/s",
+		`[Merger] Merging formats into "` + filepath.Join(outDir, "a.webm") + `"`,
+	}, nil)
+
+	job := *format.NewJob(1, "URL")
+	job.VideoID, job.AudioID = "303", "251"
+	job.Formats = []format.Fmt{
+		{ID: "303", Ext: "webm", VCodec: "vp9", Kind: format.Video, Size: int64Ptr(800)},
+		{ID: "251", Ext: "webm", ACodec: "opus", Kind: format.Audio, Size: int64Ptr(200)},
+	}
+	manager.Submit(job)
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done || final.Percent != 100 {
+		t.Fatalf("final = %+v", final)
+	}
+
+	var sawVideoHalf, sawAudioHalf bool
+	last := 0.0
+	for _, update := range updates() {
+		if update.Status != format.Downloading {
+			continue
+		}
+		if update.Percent < last {
+			t.Errorf("progress went backwards: %.1f after %.1f", update.Percent, last)
+		}
+		last = update.Percent
+		if update.Percent > 39.9 && update.Percent < 40.1 {
+			sawVideoHalf = true
+		}
+		if update.Percent > 89.9 && update.Percent < 90.1 {
+			sawAudioHalf = true
+		}
+	}
+	if !sawVideoHalf || !sawAudioHalf {
+		t.Errorf("progress was not weighted across both streams (saw 40%%=%v, saw 90%%=%v): %v",
+			sawVideoHalf, sawAudioHalf, updates())
+	}
+}
+
+func TestManagerWeightsClassicMergeProgressWhenSizesAreUnknown(t *testing.T) {
+	outDir := t.TempDir()
+	onUpdate, updates := recorder()
+	manager := NewManager(outDir, 1, onUpdate)
+	manager.Prefix = []string{"yt-dlp"}
+	manager.FFmpegPath = "/usr/bin/ffmpeg"
+	manager.MergeFormat = "webm"
+	manager.NativeMerge = false
+	manager.UserPostProcessing = false
+	manager.Spawn = staticSpawn([]string{
+		"[download] Destination: " + filepath.Join(outDir, "a.f303.webm"),
+		"[download]  50.0% of 800MiB at 1MiB/s ETA 00:01",
+		"[download] 100% of 800MiB in 00:00:04 at 1MiB/s",
+		"[download] Destination: " + filepath.Join(outDir, "a.f251.webm"),
+		"[download]  50.0% of 200MiB at 1MiB/s ETA 00:01",
+		"[download] 100% of 200MiB in 00:00:01 at 1MiB/s",
+	}, nil)
+
+	job := *format.NewJob(1, "URL")
+	job.VideoID, job.AudioID = "303", "251"
+	job.Formats = []format.Fmt{
+		{ID: "303", Ext: "webm", VCodec: "vp9", Kind: format.Video},
+		{ID: "251", Ext: "webm", ACodec: "opus", Kind: format.Audio},
+	}
+	manager.Submit(job)
+	manager.Wait()
+
+	var sawAudioHalf bool
+	last := 0.0
+	for _, update := range updates() {
+		if update.Status != format.Downloading {
+			continue
+		}
+		if update.Percent < last {
+			t.Errorf("progress went backwards: %.1f after %.1f", update.Percent, last)
+		}
+		last = update.Percent
+		if update.Percent > 89.9 && update.Percent < 90.1 {
+			sawAudioHalf = true
+		}
+	}
+	if !sawAudioHalf {
+		t.Errorf("unknown sizes should fall back to the 80/20 weights: %v", updates())
+	}
+}
+
 func TestManagerRefusesSeparateStreamsWithoutFFmpeg(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
 	manager.Prefix = []string{"yt-dlp"}

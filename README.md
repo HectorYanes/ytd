@@ -247,12 +247,19 @@ builds (Linux), never bundled with ytd.
 ## Development
 
 ```sh
+make dev                 # run the working tree with the system yt-dlp and deno
+make dev ARGS=<url>      # same, with a URL already in the queue
 make build               # build/ytd-linux-{amd64,arm64} and the Windows .exe
 make bundle              # adds ytd-<os>-<arch>-bundle.zip with yt-dlp and deno
 make test                # unit and program tests, no network
 YTD_E2E=1 go test ./...  # adds the real YouTube probes
 go vet ./... && gofmt -l .
 ```
+
+`make dev` puts the system install's directory (default
+`~/.local/opt/ytd`, override with `YTD_HOME=...`) first on `PATH`, so the
+working tree uses the yt-dlp and deno that the installed `ytd` already ships
+instead of downloading the managed copies.
 
 `make build` cross-compiles with `CGO_ENABLED=0` and stamps the version from
 `git describe`; `build/` is gitignored. `make clean` removes it. `make bundle`
