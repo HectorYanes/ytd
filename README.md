@@ -188,9 +188,17 @@ builds (Linux), never bundled with ytd.
   --flat-playlist`; a playlist becomes one row per entry and each row is
   analyzed only when you ask for it.
 - **Your yt-dlp config wins.** `ytd` passes no `-f` unless you chose streams, so
-  `~/.config/yt-dlp/config` decides; `-P home:<outdir>` still overrides
-  `--paths`. The merge container (`--merge-output-format`) is read from that
-  config and drives the compatibility matrix: `mp4` accepts h264/h265/av1 with
+  `~/.config/yt-dlp/config` decides. `-P home:<dir>` still overrides `--paths`,
+  but ytd points it at a per-job staging directory under its own state
+  directory (`$XDG_STATE_HOME/ytd/staging/<uid>/` on Linux,
+  `~/Library/Application Support/ytd/staging/<uid>/` on macOS,
+  `%LOCALAPPDATA%\ytd\staging\<uid>\` on Windows). Partial files (`.part`,
+  fragments, separate streams, temp merge output) stay there; only the
+  completed file is copied atomically into the configured output directory, and
+  the staging dir is removed after the copy or when the row is cancelled,
+  fails, deleted, or its format is changed. Output files already copied are
+  never deleted by ytd. The merge container (`--merge-output-format`) is read
+  from that config and drives the compatibility matrix: `mp4` accepts h264/h265/av1 with
   aac/mp3/ac3/eac3/alac, `webm` takes vp8/vp9/av1 with opus/vorbis, and `mkv`
   takes anything. The one exception is the browser chosen in `Ajustes`: while it
   is set, `--cookies-from-browser` is passed on the command line and therefore

@@ -71,7 +71,10 @@ func DefaultSpawn(ctx context.Context, cmd, env []string) (Proc, error) {
 // Manager is a bounded pool of yt-dlp downloads. It owns the job state and
 // publishes snapshots, so callers never share mutable rows with it.
 type Manager struct {
-	OutDir        string
+	OutDir string
+	// StagingRoot is where in-progress downloads live, one subdirectory per
+	// job. Empty uses the per-user state directory.
+	StagingRoot   string
 	MaxConcurrent int
 	OnUpdate      func(format.Job)
 	// OnLine receives the yt-dlp output that is not a progress line, so the UI
@@ -95,14 +98,15 @@ type Manager struct {
 	// Merge joins a video and an audio file; tests replace it with a fake.
 	Merge func(videoPath, audioPath, outPath string) error
 
-	mu          sync.Mutex
-	cookies     string
-	jobs        map[int]*format.Job
-	running     map[int]context.CancelFunc
-	queued      map[int]bool
-	sem         chan struct{}
-	wg          sync.WaitGroup
-	maxObserved int
+	mu             sync.Mutex
+	cookies        string
+	jobs           map[int]*format.Job
+	running        map[int]context.CancelFunc
+	queued         map[int]bool
+	sem            chan struct{}
+	wg             sync.WaitGroup
+	maxObserved    int
+	pendingReplace map[int]format.Job
 }
 
 // NativeMergeEnabled reports whether the environment forces the pure-Go muxer
@@ -128,6 +132,7 @@ func NewManager(outDir string, maxConcurrent int, onUpdate func(format.Job)) *Ma
 		jobs:               map[int]*format.Job{},
 		running:            map[int]context.CancelFunc{},
 		queued:             map[int]bool{},
+		pendingReplace:     map[int]format.Job{},
 		sem:                make(chan struct{}, maxConcurrent),
 	}
 }
@@ -170,18 +175,23 @@ func (m *Manager) run(uid int) {
 	m.mu.Lock()
 	job := m.jobs[uid]
 	m.queued[uid] = false
+	if job == nil || job.Status == format.Cancelled {
+		delete(m.jobs, uid)
+		m.mu.Unlock()
+		m.ClearStaging(uid)
+		return
+	}
 	m.running[uid] = cancel
 	if len(m.running) > m.maxObserved {
 		m.maxObserved = len(m.running)
 	}
-	m.mu.Unlock()
-
 	job.Status = format.Downloading
 	job.Percent = 0
 	job.Error = ""
 	job.Speed = ""
 	job.ETA = ""
 	job.Size = ""
+	m.mu.Unlock()
 	m.emit(uid)
 
 	prefix := m.Prefix
@@ -198,21 +208,47 @@ func (m *Manager) run(uid int) {
 	outDir := m.OutDir
 	cookies := m.cookies
 	m.mu.Unlock()
+	stagingDir := m.StagingDir(uid)
+	if err == nil {
+		if mkErr := os.MkdirAll(stagingDir, 0o755); mkErr != nil {
+			err = mkErr
+		}
+	}
 	if err == nil {
 		prefix = withCookies(prefix, cookies)
-		err = m.download(ctx, uid, job, prefix, outDir)
+		err = m.download(ctx, uid, job, prefix, stagingDir, outDir)
 	}
 
 	m.mu.Lock()
 	delete(m.running, uid)
 	status := job.Status
+	replacement, hasReplacement := m.pendingReplace[uid]
+	if hasReplacement {
+		delete(m.pendingReplace, uid)
+	}
 	m.mu.Unlock()
 
 	if status == format.Cancelled {
+		m.ClearStaging(uid)
+		if hasReplacement {
+			m.mu.Lock()
+			job.Status = format.Loaded
+			job.Percent = 0
+			job.Speed = ""
+			job.ETA = ""
+			job.Size = ""
+			job.Error = ""
+			job.Path = ""
+			m.mu.Unlock()
+			m.emit(uid)
+			m.Submit(replacement)
+			return
+		}
 		m.emit(uid)
 		return
 	}
 	if err != nil {
+		m.ClearStaging(uid)
 		var lastError string
 		if exit, ok := err.(*exitFailure); ok {
 			lastError = exit.message
@@ -232,6 +268,67 @@ func (m *Manager) run(uid int) {
 		m.mu.Unlock()
 	}
 	m.emit(uid)
+}
+
+// Remove forgets a job: a queued job never starts and its staged files are
+// removed. A running job is cancelled; its process clears the staging dir as
+// it exits.
+func (m *Manager) Remove(uid int) {
+	m.mu.Lock()
+	delete(m.pendingReplace, uid)
+	if m.queued[uid] {
+		delete(m.queued, uid)
+		delete(m.jobs, uid)
+		m.mu.Unlock()
+		m.ClearStaging(uid)
+		return
+	}
+	cancel, running := m.running[uid]
+	if job := m.jobs[uid]; running && job != nil {
+		job.Status = format.Cancelled
+	}
+	delete(m.jobs, uid)
+	m.mu.Unlock()
+	if running {
+		cancel()
+	}
+	m.ClearStaging(uid)
+}
+
+// Replace cancels the current run for the row (if any) and submits the given
+// row again. If the row is already running, the new selection is queued to run
+// after the old process exits so Submit's running/queued dedupe never drops it.
+func (m *Manager) Replace(job format.Job) bool {
+	m.mu.Lock()
+	cancel, running := m.running[job.UID]
+	wasQueued := m.queued[job.UID]
+	oldJob := m.jobs[job.UID]
+	if running {
+		if oldJob != nil {
+			oldJob.Status = format.Cancelled
+		}
+		copyOfJob := job
+		stored := &copyOfJob
+		stored.Status = format.Loaded
+		stored.Percent = 0
+		stored.Speed = ""
+		stored.ETA = ""
+		stored.Size = ""
+		stored.Error = ""
+		stored.Path = ""
+		m.jobs[job.UID] = stored
+		m.pendingReplace[job.UID] = *stored
+		m.mu.Unlock()
+		cancel()
+		m.ClearStaging(job.UID)
+		return true
+	}
+	if wasQueued {
+		delete(m.queued, job.UID)
+	}
+	m.mu.Unlock()
+	m.ClearStaging(job.UID)
+	return m.Submit(job) > 0
 }
 
 // SetOutDir changes where subsequent downloads land. The UI calls it when the
@@ -271,7 +368,7 @@ func (m *Manager) SetFFmpegPath(path string) {
 // to yt-dlp's classic ffmpeg merge when the muxer cannot handle the files. A
 // config that asks for postprocessing the muxer cannot do keeps the classic
 // path so nothing is silently dropped.
-func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string, outDir string) error {
+func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string, stagingDir, outDir string) error {
 	m.mu.Lock()
 	ffmpegPath := m.FFmpegPath
 	m.mu.Unlock()
@@ -279,7 +376,7 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 	mergeable := job.NativeMP4Merge(m.MergeFormat)
 	forced := m.NativeMerge || ffmpegPath == ""
 	if mergeable && (forced || !m.UserPostProcessing) {
-		err := m.hybridDownload(ctx, uid, job, prefix, outDir)
+		err := m.hybridDownload(ctx, uid, job, prefix, stagingDir, outDir)
 		if err == nil {
 			return nil
 		}
@@ -297,15 +394,16 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 			job.VideoID, job.AudioID, familyOrMP4(m.MergeFormat))
 	}
 
-	cmd := DownloadCommand(prefix, *job, outDir)
+	cmd := DownloadCommand(prefix, *job, stagingDir)
 	if ffmpegPath == "" {
-		cmd = NeutralDownloadCommand(prefix, *job, outDir)
+		cmd = NeutralDownloadCommand(prefix, *job, stagingDir)
 	}
 	weights := mergeWeightsFor(job)
 	separate := job.HasSeparateStreams()
 	seenStream, stage := false, 0
+	stagedPath := ""
 	sink := &lineSink{manager: m, uid: uid}
-	return m.execute(ctx, uid, cmd,
+	err := m.execute(ctx, uid, cmd,
 		func(progress Progress) {
 			percent := progress.Percent
 			if separate {
@@ -325,18 +423,33 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 				seenStream = true
 			}
 			if destination != "" {
-				job.Path = destination
+				stagedPath = destination
+			}
+			if path := alreadyDownloadedPath(line); path != "" {
+				stagedPath = path
 			}
 			if merged := mergedPath(line); merged != "" {
-				job.Path = merged
+				stagedPath = merged
 			}
 			sink.forward(line)
 		})
+	if err != nil {
+		return err
+	}
+	if stagedPath == "" {
+		return fmt.Errorf("yt-dlp did not report the output file")
+	}
+	finalPath, err := m.finalizeStagedFile(uid, stagedPath, outDir)
+	if err != nil {
+		return err
+	}
+	job.Path = finalPath
+	return nil
 }
 
 // hybridDownload fetches the video and the audio as two single-stream runs and
 // merges them in Go, reporting one weighted percent for the pair.
-func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, prefix []string, outDir string) error {
+func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, prefix []string, stagingDir, outDir string) error {
 	sink := &lineSink{manager: m, uid: uid}
 	weights := mergeWeightsFor(job)
 	var videoPath, audioPath string
@@ -357,7 +470,7 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 	}()
 
 	alreadyDownloaded := false
-	err := m.execute(ctx, uid, StreamCommand(prefix, *job, outDir, job.VideoID),
+	err := m.execute(ctx, uid, StreamCommand(prefix, *job, stagingDir, job.VideoID),
 		func(progress Progress) {
 			job.Percent = weightedPercent(weights, 0, progress.Percent)
 			job.Speed = progress.Speed
@@ -384,12 +497,17 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 	if alreadyDownloaded {
 		// A previous run left the finished file in place; there is nothing to
 		// merge and downloading the audio again would duplicate it.
+		finalPath, err := m.finalizeStagedFile(uid, videoPath, outDir)
+		if err != nil {
+			return err
+		}
+		job.Path = finalPath
 		finished = true
 		return nil
 	}
 	m.emit(uid)
 
-	err = m.execute(ctx, uid, StreamCommand(prefix, *job, outDir, job.AudioID),
+	err = m.execute(ctx, uid, StreamCommand(prefix, *job, stagingDir, job.AudioID),
 		func(progress Progress) {
 			job.Percent = weightedPercent(weights, 1, progress.Percent)
 			job.Speed = progress.Speed
@@ -430,7 +548,11 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 	if audioPath != videoPath {
 		os.Remove(audioPath)
 	}
-	job.Path = videoPath
+	finalPath, err := m.finalizeStagedFile(uid, videoPath, outDir)
+	if err != nil {
+		return err
+	}
+	job.Path = finalPath
 	job.Percent = 100
 	finished = true
 	return nil
@@ -639,22 +761,34 @@ func (m *Manager) emit(uid int) {
 	m.OnUpdate(snapshot)
 }
 
-// Cancel terminates a running job and marks it cancelled. It reports whether
-// the job was actually running.
+// Cancel terminates a running or queued job and marks it cancelled. It reports
+// whether the job was actually running or waiting.
 func (m *Manager) Cancel(uid int) bool {
 	m.mu.Lock()
 	cancel, running := m.running[uid]
 	job := m.jobs[uid]
-	if running && job != nil {
+	wasQueued := m.queued[uid]
+	if (running || wasQueued) && job != nil {
 		job.Status = format.Cancelled
 	}
-	m.mu.Unlock()
-	if !running {
-		return false
+	if wasQueued {
+		delete(m.queued, uid)
 	}
-	cancel()
-	m.emit(uid)
-	return true
+	m.mu.Unlock()
+	if running {
+		cancel()
+		m.emit(uid)
+		return true
+	}
+	if wasQueued {
+		m.ClearStaging(uid)
+		m.emit(uid)
+		m.mu.Lock()
+		delete(m.jobs, uid)
+		m.mu.Unlock()
+		return true
+	}
+	return false
 }
 
 // KillAll terminates every running job, used when the app exits.

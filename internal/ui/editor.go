@@ -130,16 +130,44 @@ func (m *Model) applyEditor() {
 	if job == nil {
 		return
 	}
-	job.VideoID = ""
+	nextVideoID := ""
 	if candidate := ed.selectedVideo(); candidate != nil {
-		job.VideoID = candidate.ID
+		nextVideoID = candidate.ID
 	}
-	job.AudioID = ""
+	nextAudioID := ""
 	if candidate := ed.selectedAudio(); candidate != nil {
-		job.AudioID = candidate.ID
+		nextAudioID = candidate.ID
 	}
-	if video := job.Video(); video != nil && video.Kind == format.Muxed {
-		job.AudioID = ""
+	if video := job.Find(nextVideoID); video != nil && video.Kind == format.Muxed {
+		nextAudioID = ""
+	}
+	if nextVideoID == job.VideoID && nextAudioID == job.AudioID {
+		m.refreshDerived()
+		return
+	}
+
+	hadDownload := job.Status == format.Done || job.Status == format.Downloading || job.Status == format.Error || job.Status == format.Cancelled
+	job.VideoID = nextVideoID
+	job.AudioID = nextAudioID
+	if hadDownload {
+		job.Status = format.Loaded
+		job.Percent = 0
+		job.Speed = ""
+		job.ETA = ""
+		job.Size = ""
+		job.Error = ""
+		job.Path = ""
+		m.markDirty()
+		m.refreshDerived()
+		if m.needsFFmpeg(job) {
+			m.manager.Remove(job.UID)
+			m.blockOnMissingFFmpeg()
+			return
+		}
+		m.manager.Replace(*job)
+		m.showLog = true
+		m.writeLog("dim", "queued "+job.Label(50))
+		return
 	}
 	m.markDirty()
 	m.refreshDerived()
