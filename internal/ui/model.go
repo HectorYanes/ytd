@@ -43,14 +43,14 @@ type Options struct {
 var (
 	containerOptions = []string{"all", "mp4", "webm", "m4a"}
 
-	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("4"))
-	dimStyle      = lipgloss.NewStyle().Faint(true).Foreground(lipgloss.Color("8"))
-	errorStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-	warnStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	okStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	accentStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
-	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("4"))
-	progressStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
+	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(paletteSky)
+	dimStyle      = lipgloss.NewStyle().Faint(true).Foreground(paletteMuted)
+	errorStyle    = lipgloss.NewStyle().Foreground(paletteRose)
+	warnStyle     = lipgloss.NewStyle().Foreground(paletteGold)
+	okStyle       = lipgloss.NewStyle().Foreground(paletteSilver)
+	accentStyle   = lipgloss.NewStyle().Foreground(paletteMauve)
+	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(paletteSky)
+	progressStyle = lipgloss.NewStyle().Foreground(paletteSky)
 )
 
 // area is which widget owns printable keys.

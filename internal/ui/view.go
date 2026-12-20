@@ -12,22 +12,22 @@ import (
 )
 
 var statusStyles = map[format.Status]lipgloss.Style{
-	format.Loaded:      lipgloss.NewStyle().Foreground(lipgloss.Color("6")),
-	format.Downloading: lipgloss.NewStyle().Foreground(lipgloss.Color("4")),
-	format.Done:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
-	format.Error:       lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
-	format.Cancelled:   lipgloss.NewStyle().Foreground(lipgloss.Color("3")),
+	format.Loaded:      lipgloss.NewStyle().Foreground(paletteMauve),
+	format.Downloading: lipgloss.NewStyle().Foreground(paletteSky),
+	format.Done:        lipgloss.NewStyle().Foreground(paletteSilver),
+	format.Error:       lipgloss.NewStyle().Foreground(paletteRose),
+	format.Cancelled:   lipgloss.NewStyle().Foreground(paletteGold),
 }
 
 var (
-	headerStyle    = lipgloss.NewStyle().Background(lipgloss.Color("4")).Foreground(lipgloss.Color("15")).Bold(true)
-	footerStyle    = lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("7"))
-	cursorOnStyle  = lipgloss.NewStyle().Background(lipgloss.Color("4")).Foreground(lipgloss.Color("0")).Bold(true)
-	cursorOffStyle = lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("15")).Bold(true)
-	selectionMark  = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
-	borderIdle     = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	borderFocus    = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
-	activeTabStyle = lipgloss.NewStyle().Background(lipgloss.Color("15")).Foreground(lipgloss.Color("4")).Bold(true)
+	headerStyle    = lipgloss.NewStyle().Background(paletteSky).Foreground(palettePaper).Bold(true)
+	footerStyle    = lipgloss.NewStyle().Background(paletteCharcoal).Foreground(palettePaper)
+	cursorOnStyle  = lipgloss.NewStyle().Background(paletteSky).Foreground(paletteInk).Bold(true)
+	cursorOffStyle = lipgloss.NewStyle().Background(paletteCharcoal).Foreground(palettePaper).Bold(true)
+	selectionMark  = lipgloss.NewStyle().Foreground(paletteGold).Bold(true)
+	borderIdle     = lipgloss.NewStyle().Foreground(paletteSlate)
+	borderFocus    = lipgloss.NewStyle().Foreground(paletteSky).Bold(true)
+	activeTabStyle = lipgloss.NewStyle().Background(palettePaper).Foreground(paletteSky).Bold(true)
 )
 
 const (
@@ -909,7 +909,7 @@ func padRight(text string, width int) string {
 func lipglossBox(content string, width int) string {
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("6")).
+		BorderForeground(paletteMauve).
 		Width(width).
 		Padding(1, 2).
 		Render(content)
