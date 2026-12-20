@@ -118,6 +118,42 @@ func TestLoadResumesAnInterruptedDownload(t *testing.T) {
 	}
 }
 
+func TestLoadKeepsPausedJobsWithoutAutoResuming(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.json")
+	writeQueue(t, path, map[string]any{
+		"version": 1,
+		"jobs": []any{
+			map[string]any{
+				"uid": 7, "url": "https://example.test/a",
+				"status": string(format.Paused), "percent": 33.5,
+				"part_current": 12, "part_total": 48,
+				"video_id": "137", "audio_id": "140",
+			},
+		},
+	})
+
+	restored := New(path).Load()
+	if restored.Warning != "" {
+		t.Fatalf("warning = %q", restored.Warning)
+	}
+	if len(restored.Jobs) != 1 {
+		t.Fatalf("jobs = %d, want 1", len(restored.Jobs))
+	}
+	job := restored.Jobs[0]
+	if job.Status != format.Paused {
+		t.Errorf("status = %q, want %q", job.Status, format.Paused)
+	}
+	if job.Percent != 33.5 || job.PartCurrent != 12 || job.PartTotal != 48 {
+		t.Errorf("progress = %+v", job)
+	}
+	if job.VideoID != "137" || job.AudioID != "140" {
+		t.Errorf("selection = %s+%s", job.VideoID, job.AudioID)
+	}
+	if len(restored.Resume) != 0 {
+		t.Errorf("paused job should not auto-resume: %v", restored.Resume)
+	}
+}
+
 func TestLoadDropsDuplicateURLsAndFixesUIDs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "queue.json")
 	writeQueue(t, path, map[string]any{

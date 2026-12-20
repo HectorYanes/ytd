@@ -146,7 +146,7 @@ func (m *Model) applyEditor() {
 		return
 	}
 
-	hadDownload := job.Status == format.Done || job.Status == format.Downloading || job.Status == format.Error || job.Status == format.Cancelled
+	hadDownload := job.Status == format.Done || job.Status == format.Downloading || job.Status == format.Paused || job.Status == format.Error || job.Status == format.Cancelled
 	job.VideoID = nextVideoID
 	job.AudioID = nextAudioID
 	if hadDownload {
@@ -157,6 +157,8 @@ func (m *Model) applyEditor() {
 		job.Size = ""
 		job.Error = ""
 		job.Path = ""
+		job.PartCurrent = 0
+		job.PartTotal = 0
 		m.markDirty()
 		m.refreshDerived()
 		if m.needsFFmpeg(job) {

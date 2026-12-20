@@ -143,6 +143,18 @@ func (m *Manager) Submit(jobs ...format.Job) int {
 	added := 0
 	for _, job := range jobs {
 		copyOfJob := job
+		if copyOfJob.Status == format.Paused {
+			copyOfJob.Status = format.Loaded
+			copyOfJob.Error = ""
+		} else {
+			copyOfJob.Percent = 0
+			copyOfJob.Speed = ""
+			copyOfJob.ETA = ""
+			copyOfJob.Size = ""
+			copyOfJob.Error = ""
+			copyOfJob.PartCurrent = 0
+			copyOfJob.PartTotal = 0
+		}
 		m.mu.Lock()
 		if m.queued[job.UID] {
 			m.mu.Unlock()
@@ -181,16 +193,18 @@ func (m *Manager) run(uid int) {
 		m.ClearStaging(uid)
 		return
 	}
+	if job.Status == format.Paused {
+		m.mu.Unlock()
+		return
+	}
 	m.running[uid] = cancel
 	if len(m.running) > m.maxObserved {
 		m.maxObserved = len(m.running)
 	}
 	job.Status = format.Downloading
-	job.Percent = 0
 	job.Error = ""
 	job.Speed = ""
 	job.ETA = ""
-	job.Size = ""
 	m.mu.Unlock()
 	m.emit(uid)
 
@@ -227,6 +241,11 @@ func (m *Manager) run(uid int) {
 		delete(m.pendingReplace, uid)
 	}
 	m.mu.Unlock()
+
+	if status == format.Paused {
+		m.emit(uid)
+		return
+	}
 
 	if status == format.Cancelled {
 		m.ClearStaging(uid)
@@ -413,6 +432,10 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 			job.Speed = progress.Speed
 			job.ETA = progress.ETA
 			job.Size = progress.Size
+			if progress.PartTotal > 0 {
+				job.PartCurrent = progress.PartCurrent
+				job.PartTotal = progress.PartTotal
+			}
 		},
 		func(line string) {
 			destination := destinationPath(line)
@@ -476,6 +499,10 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 			job.Speed = progress.Speed
 			job.ETA = progress.ETA
 			job.Size = progress.Size
+			if progress.PartTotal > 0 {
+				job.PartCurrent = progress.PartCurrent
+				job.PartTotal = progress.PartTotal
+			}
 		},
 		func(line string) {
 			if destination := destinationPath(line); destination != "" {
@@ -513,6 +540,10 @@ func (m *Manager) hybridDownload(ctx context.Context, uid int, job *format.Job, 
 			job.Speed = progress.Speed
 			job.ETA = progress.ETA
 			job.Size = progress.Size
+			if progress.PartTotal > 0 {
+				job.PartCurrent = progress.PartCurrent
+				job.PartTotal = progress.PartTotal
+			}
 		},
 		func(line string) {
 			if destination := destinationPath(line); destination != "" {
@@ -768,8 +799,11 @@ func (m *Manager) Cancel(uid int) bool {
 	cancel, running := m.running[uid]
 	job := m.jobs[uid]
 	wasQueued := m.queued[uid]
-	if (running || wasQueued) && job != nil {
+	wasPaused := job != nil && job.Status == format.Paused
+	if (running || wasQueued || wasPaused) && job != nil {
 		job.Status = format.Cancelled
+		job.Speed = ""
+		job.ETA = ""
 	}
 	if wasQueued {
 		delete(m.queued, uid)
@@ -786,6 +820,39 @@ func (m *Manager) Cancel(uid int) bool {
 		m.mu.Lock()
 		delete(m.jobs, uid)
 		m.mu.Unlock()
+		return true
+	}
+	if wasPaused {
+		m.ClearStaging(uid)
+		m.emit(uid)
+		return true
+	}
+	return false
+}
+
+// Pause stops a running or queued job without discarding staged data. The job
+// stays in the manager so it can be resumed by submitting it again.
+func (m *Manager) Pause(uid int) bool {
+	m.mu.Lock()
+	cancel, running := m.running[uid]
+	job := m.jobs[uid]
+	wasQueued := m.queued[uid]
+	if (running || wasQueued) && job != nil {
+		job.Status = format.Paused
+		job.Speed = ""
+		job.ETA = ""
+	}
+	if wasQueued {
+		delete(m.queued, uid)
+	}
+	m.mu.Unlock()
+	if running {
+		cancel()
+		m.emit(uid)
+		return true
+	}
+	if wasQueued {
+		m.emit(uid)
 		return true
 	}
 	return false

@@ -97,21 +97,23 @@ type queueFile struct {
 }
 
 type jobDTO struct {
-	UID      int      `json:"uid"`
-	URL      string   `json:"url"`
-	Title    string   `json:"title"`
-	Uploader string   `json:"uploader"`
-	Duration float64  `json:"duration"`
-	Formats  []fmtDTO `json:"formats"`
-	VideoID  string   `json:"video_id"`
-	AudioID  string   `json:"audio_id"`
-	Status   string   `json:"status"`
-	Percent  float64  `json:"percent"`
-	Speed    string   `json:"speed"`
-	ETA      string   `json:"eta"`
-	Size     string   `json:"size"`
-	Error    string   `json:"error"`
-	Path     string   `json:"path"`
+	UID         int      `json:"uid"`
+	URL         string   `json:"url"`
+	Title       string   `json:"title"`
+	Uploader    string   `json:"uploader"`
+	Duration    float64  `json:"duration"`
+	Formats     []fmtDTO `json:"formats"`
+	VideoID     string   `json:"video_id"`
+	AudioID     string   `json:"audio_id"`
+	Status      string   `json:"status"`
+	Percent     float64  `json:"percent"`
+	Speed       string   `json:"speed"`
+	ETA         string   `json:"eta"`
+	Size        string   `json:"size"`
+	Error       string   `json:"error"`
+	Path        string   `json:"path"`
+	PartCurrent int      `json:"part_current,omitempty"`
+	PartTotal   int      `json:"part_total,omitempty"`
 }
 
 type fmtDTO struct {
@@ -156,6 +158,7 @@ func jobsToDTO(jobs []format.Job) []jobDTO {
 			Status: string(job.Status), Percent: job.Percent,
 			Speed: job.Speed, ETA: job.ETA, Size: job.Size,
 			Error: job.Error, Path: job.Path,
+			PartCurrent: job.PartCurrent, PartTotal: job.PartTotal,
 		})
 	}
 	return out
@@ -163,7 +166,7 @@ func jobsToDTO(jobs []format.Job) []jobDTO {
 
 func statusFromDTO(value string) format.Status {
 	switch status := format.Status(value); status {
-	case format.Loaded, format.Downloading, format.Done, format.Error, format.Cancelled:
+	case format.Loaded, format.Downloading, format.Paused, format.Done, format.Error, format.Cancelled:
 		return status
 	}
 	return format.Loaded
@@ -223,6 +226,7 @@ func jobFromDTO(dto jobDTO) (format.Job, bool) {
 		Status: statusFromDTO(dto.Status), Percent: dto.Percent,
 		Speed: dto.Speed, ETA: dto.ETA, Size: dto.Size,
 		Error: dto.Error, Path: dto.Path,
+		PartCurrent: dto.PartCurrent, PartTotal: dto.PartTotal,
 	}, true
 }
 
@@ -270,7 +274,13 @@ func (s *Store) Load() Restored {
 		if job.Status == format.Downloading {
 			job.Status = format.Loaded
 			job.Percent = 0
+			job.Speed = ""
+			job.ETA = ""
 			resume = append(resume, job.UID)
+		}
+		if job.Status == format.Paused {
+			job.Speed = ""
+			job.ETA = ""
 		}
 		jobs = append(jobs, job)
 	}
