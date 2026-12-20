@@ -4,12 +4,20 @@ BUILD   := build
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
+# Helpers shipped with the system install; override YTD_HOME for another layout.
+YTD_HOME ?= $(HOME)/.local/opt/ytd
+
 # Cross-compiled release binaries land in build/, which git ignores.
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: all build bundle test vet fmt clean
+.PHONY: all build bundle dev test vet fmt clean
 
 all: build
+
+# dev runs the working tree with the yt-dlp and deno already installed with the
+# system ytd, so it never downloads the managed copies. Pass a URL with ARGS.
+dev:
+	PATH="$(YTD_HOME):$$PATH" go run ./cmd/ytd $(ARGS)
 
 build:
 	@mkdir -p $(BUILD)
