@@ -1053,6 +1053,8 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 		return m.download()
 	case "s":
 		return m.startAll()
+	case " ":
+		return m.pauseOrResumeJob()
 	case "x":
 		return m.cancelJob()
 	case "delete", "backspace":
@@ -1215,7 +1217,7 @@ func (m *Model) startAll() tea.Cmd {
 	blocked := 0
 	for _, job := range m.jobs {
 		switch job.Status {
-		case format.Loaded, format.Error, format.Cancelled:
+		case format.Loaded, format.Error, format.Cancelled, format.Paused:
 			m.ensureSelection(&job)
 			if m.needsFFmpeg(&job) {
 				blocked++
@@ -1290,15 +1292,50 @@ func (m *Model) blockOnMissingFFmpeg() {
 
 func (m *Model) cancelJob() tea.Cmd {
 	job := m.focusedJob()
-	if job == nil || job.Status != format.Downloading {
+	if job == nil || (job.Status != format.Downloading && job.Status != format.Paused) {
 		m.notify("Nothing to cancel.")
 		return nil
 	}
 	job.Status = format.Cancelled
+	job.Speed = ""
+	job.ETA = ""
 	m.manager.Cancel(job.UID)
 	m.markDirty()
 	m.refreshDerived()
 	return nil
+}
+
+func (m *Model) pauseOrResumeJob() tea.Cmd {
+	job := m.focusedJob()
+	if job == nil {
+		m.notify("Nothing selected.")
+		return nil
+	}
+	switch job.Status {
+	case format.Downloading:
+		if m.manager.Pause(job.UID) {
+			job.Status = format.Paused
+			job.Speed = ""
+			job.ETA = ""
+			m.markDirty()
+			m.refreshDerived()
+		}
+		return nil
+	case format.Paused:
+		m.ensureSelection(job)
+		if m.needsFFmpeg(job) {
+			m.blockOnMissingFFmpeg()
+			return nil
+		}
+		if m.manager.Submit(*job) > 0 {
+			m.showLog = true
+			m.writeLog("dim", "resumed "+job.Label(50))
+		}
+		return nil
+	default:
+		m.notify("Nothing to pause.")
+		return nil
+	}
 }
 
 func (m *Model) deleteJob() {

@@ -14,9 +14,10 @@ import (
 var statusStyles = map[format.Status]lipgloss.Style{
 	format.Loaded:      lipgloss.NewStyle().Foreground(paletteMauve),
 	format.Downloading: lipgloss.NewStyle().Foreground(paletteSky),
+	format.Paused:      lipgloss.NewStyle().Foreground(paletteGold),
 	format.Done:        lipgloss.NewStyle().Foreground(paletteSilver),
 	format.Error:       lipgloss.NewStyle().Foreground(paletteRose),
-	format.Cancelled:   lipgloss.NewStyle().Foreground(paletteGold),
+	format.Cancelled:   lipgloss.NewStyle().Foreground(paletteMuted),
 }
 
 var (
@@ -453,7 +454,7 @@ func transferCell(job format.Job, value string) string {
 // statusCell is the estado column: a progress bar while the row downloads and
 // the plain status label otherwise.
 func statusCell(job format.Job, width int) string {
-	if job.Status != format.Downloading {
+	if job.Status != format.Downloading && job.Status != format.Paused {
 		return format.StatusLabel(job.Status, job.Percent)
 	}
 	whole := clamp(int(job.Percent+0.5), 0, 100)
@@ -466,8 +467,11 @@ func statusCell(job format.Job, width int) string {
 	if job.Percent < 9.95 {
 		label = fmt.Sprintf("%4.1f%%", math.Max(0, job.Percent))
 	}
-	return strings.Repeat("█", filled) +
-		strings.Repeat("░", barWidth-filled) + label
+	bar := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled) + label
+	if job.Status == format.Paused && job.PartTotal > 0 {
+		return bar + fmt.Sprintf(" p%d/%d", job.PartCurrent, job.PartTotal)
+	}
+	return bar
 }
 
 // ---------------------------------------------------------------------------
@@ -840,7 +844,7 @@ func (m *Model) footerView() string {
 	}
 	return m.footerLine([]string{
 		"tab pane", "↑↓ move", "enter pick", "← back", "d download", "e edit",
-		"s start", "x cancel", "f filter", "l log", "F2 ajustes",
+		"s start", "space pausa", "x cancel", "f filter", "l log", "F2 ajustes",
 	}, "q quit")
 }
 

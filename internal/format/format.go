@@ -600,6 +600,7 @@ type Status string
 const (
 	Loaded      Status = "cargada"
 	Downloading Status = "descargando"
+	Paused      Status = "pausada"
 	Done        Status = "completado"
 	Error       Status = "error"
 	Cancelled   Status = "cancelado"
@@ -611,6 +612,11 @@ func StatusLabel(status Status, percent float64) string {
 	switch status {
 	case Downloading:
 		return fmt.Sprintf("descargando (%.0f%%)", percent)
+	case Paused:
+		if percent > 0 {
+			return fmt.Sprintf("pausada (%.0f%%)", percent)
+		}
+		return string(status)
 	case Error:
 		return "ERROR"
 	}
@@ -751,21 +757,23 @@ func bestByQuality(candidates []Fmt) *Fmt {
 
 // Job is one queue row: a URL plus its formats, choice and download state.
 type Job struct {
-	UID      int
-	URL      string
-	Title    string
-	Uploader string
-	Duration float64
-	Formats  []Fmt
-	VideoID  string
-	AudioID  string
-	Status   Status
-	Percent  float64
-	Speed    string
-	ETA      string
-	Size     string
-	Error    string
-	Path     string
+	UID         int
+	URL         string
+	Title       string
+	Uploader    string
+	Duration    float64
+	Formats     []Fmt
+	VideoID     string
+	AudioID     string
+	Status      Status
+	Percent     float64
+	Speed       string
+	ETA         string
+	Size        string
+	Error       string
+	Path        string
+	PartCurrent int
+	PartTotal   int
 }
 
 // NewJob builds a row in its initial state.

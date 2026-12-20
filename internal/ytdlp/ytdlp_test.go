@@ -54,6 +54,19 @@ func TestParseProgressIgnoresOtherLines(t *testing.T) {
 	}
 }
 
+func TestParseProgressFragmentLine(t *testing.T) {
+	got := ParseProgress("[download]   0.1% of ~  10.00MiB at    2.00MiB/s ETA 00:05 (frag 1/200)")
+	if got == nil {
+		t.Fatal("expected a progress line")
+	}
+	if got.Percent != 0.1 || got.Size != "10.00MiB" || got.Speed != "2.00MiB/s" || got.ETA != "00:05" {
+		t.Errorf("parsed %+v", got)
+	}
+	if got.PartCurrent != 1 || got.PartTotal != 200 {
+		t.Errorf("parts = %d/%d, want 1/200", got.PartCurrent, got.PartTotal)
+	}
+}
+
 func TestConfigCandidatesPerPlatform(t *testing.T) {
 	home := "/home/u"
 	linux := ConfigCandidates("linux", home, map[string]string{})
@@ -1762,5 +1775,93 @@ func TestFetchChecksumRejectsAnotherAssetInDenoWindowsShape(t *testing.T) {
 		server.URL+"/deno-aarch64-pc-windows-msvc.zip.sha256sum",
 		"deno-aarch64-pc-windows-msvc.zip"); err == nil {
 		t.Fatal("a checksum naming another asset must not be accepted")
+	}
+}
+
+func TestManagerPauseKeepsStagingAndResumes(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	started := make(chan struct{})
+	var mu sync.Mutex
+	commands := 0
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		mu.Lock()
+		commands++
+		n := commands
+		mu.Unlock()
+		if n == 1 {
+			return &blockingProc{ctx: ctx, started: started}, nil
+		}
+		staging := filepath.Join(manager.StagingRoot, "1")
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			return nil, err
+		}
+		name := "video.mp4"
+		path := filepath.Join(staging, name)
+		if err := os.WriteFile(path, []byte("ok"), 0o644); err != nil {
+			return nil, err
+		}
+		lines := "[download] Destination: " + path + "\n[download] 100% of 2.00KiB at 1.00MiB/s ETA 00:00\n"
+		return &fakeProc{reader: strings.NewReader(lines)}, nil
+	}
+
+	job := format.NewJob(1, "https://example.test/a")
+	manager.Submit(*job)
+	<-started
+	if !manager.Pause(1) {
+		t.Fatal("Pause should report a running job")
+	}
+	manager.Wait()
+
+	paused, _ := manager.Snapshot(1)
+	if paused.Status != format.Paused {
+		t.Fatalf("status = %q, want paused", paused.Status)
+	}
+	if _, err := os.Stat(filepath.Join(manager.StagingRoot, "1")); err != nil {
+		t.Fatalf("staging should remain after pause: %v", err)
+	}
+	if entries, _ := os.ReadDir(outDir); len(entries) != 0 {
+		t.Fatalf("output dir should stay empty on pause: %v", entries)
+	}
+
+	// Resume.
+	manager.Submit(*job)
+	manager.Wait()
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done {
+		t.Fatalf("final status = %q, want done", final.Status)
+	}
+	if final.Path != filepath.Join(outDir, "video.mp4") {
+		t.Fatalf("final path = %q", final.Path)
+	}
+}
+
+func TestManagerRestartClearsStaleProgressForNonPausedJobs(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		started <- struct{}{}
+		<-release
+		staging := filepath.Join(manager.StagingRoot, "1")
+		_ = os.MkdirAll(staging, 0o755)
+		path := filepath.Join(staging, "video.mp4")
+		_ = os.WriteFile(path, []byte("ok"), 0o644)
+		lines := "[download] Destination: " + path + "\n[download] 100% of 2.00KiB at 1.00MiB/s ETA 00:00\n"
+		return &fakeProc{reader: strings.NewReader(lines)}, nil
+	}
+
+	job := format.Job{UID: 1, URL: "https://example.test/a", Status: format.Error, Percent: 55, Size: "10MiB", PartCurrent: 3, PartTotal: 10}
+	manager.Submit(job)
+	<-started
+	snap, _ := manager.Snapshot(1)
+	close(release)
+	manager.Wait()
+	if snap.Status != format.Downloading {
+		t.Fatalf("status=%q, want downloading", snap.Status)
+	}
+	if snap.Percent != 0 || snap.Size != "" || snap.PartCurrent != 0 || snap.PartTotal != 0 {
+		t.Fatalf("stale progress carried into restart: percent=%v size=%q part=%d/%d", snap.Percent, snap.Size, snap.PartCurrent, snap.PartTotal)
 	}
 }
