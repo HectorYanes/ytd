@@ -308,6 +308,9 @@ func New(options Options) *Model {
 	if resolution, err := ytdlp.Resolve(); err == nil {
 		m.manager.Prefix = resolution.Prefix
 	}
+	if statePath != "" {
+		m.manager.StagingRoot = filepath.Join(filepath.Dir(statePath), "staging")
+	}
 	m.manager.MergeFormat = m.mergeFormat
 	m.manager.FFmpegPath = m.ffmpeg
 	m.manager.SetCookiesBrowser(m.cookiesBrowser)
@@ -1303,10 +1306,7 @@ func (m *Model) deleteJob() {
 	if job == nil {
 		return
 	}
-	if job.Status == format.Downloading {
-		job.Status = format.Cancelled
-		m.manager.Cancel(job.UID)
-	}
+	m.manager.Remove(job.UID)
 	index := m.focus
 	m.jobs = append(m.jobs[:index], m.jobs[index+1:]...)
 	m.focus = clampFocus(index, m.jobs)

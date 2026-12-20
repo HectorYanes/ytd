@@ -2,6 +2,7 @@ package ytdlp
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,6 +37,7 @@ func TestWithCookiesKeepsTheExistingArguments(t *testing.T) {
 func TestManagerPassesCookiesAndTheCurrentOutDir(t *testing.T) {
 	outDir := filepath.Join(t.TempDir(), "videos")
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.MergeFormat = "mp4"
@@ -45,7 +47,15 @@ func TestManagerPassesCookiesAndTheCurrentOutDir(t *testing.T) {
 	var got []string
 	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
 		got = append([]string{}, cmd...)
-		return &fakeProc{reader: strings.NewReader("[download] Destination: " + filepath.Join(outDir, "a.mp4") + "\n")}, nil
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
+		lines := []string{"[download] Destination: " + filepath.Join(dir, "a.mp4")}
+		if err := writeReportedFiles(lines); err != nil {
+			return nil, err
+		}
+		return &fakeProc{reader: strings.NewReader(strings.Join(lines, "\n") + "\n")}, nil
 	}
 
 	manager.Submit(*format.NewJob(1, "https://example.test/a"))
@@ -55,13 +65,18 @@ func TestManagerPassesCookiesAndTheCurrentOutDir(t *testing.T) {
 	if !strings.Contains(joined, "--cookies-from-browser firefox") {
 		t.Errorf("download lost the cookies flag: %v", got)
 	}
-	if !strings.Contains(joined, "-P home:"+outDir) {
-		t.Errorf("download did not use the new output directory: %v", got)
+	if !strings.Contains(joined, "-P home:"+filepath.Join(manager.StagingRoot, "1")) {
+		t.Errorf("download did not use the staging directory: %v", got)
+	}
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done || final.Path != filepath.Join(outDir, "a.mp4") {
+		t.Errorf("final = %+v, want done file in the output dir", final)
 	}
 }
 
 func TestManagerWithoutCookiesAddsNoFlag(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.MergeFormat = "mp4"
@@ -111,6 +126,7 @@ func TestExplainDownloadErrorLeavesEmptyBrowserAlone(t *testing.T) {
 func TestManagerEnrichesCookieDBLockError(t *testing.T) {
 	onUpdate, updates := recorder()
 	manager := NewManager(t.TempDir(), 1, onUpdate)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.MergeFormat = "mp4"

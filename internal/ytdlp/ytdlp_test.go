@@ -449,6 +449,427 @@ func staticSpawn(lines []string, waitErr error) SpawnFunc {
 	}
 }
 
+// stagingDirFrom reads the directory yt-dlp is told to write into.
+func stagingDirFrom(cmd []string) (string, bool) {
+	for index, arg := range cmd {
+		if arg != "-P" || index+1 >= len(cmd) {
+			continue
+		}
+		return strings.CutPrefix(cmd[index+1], "home:")
+	}
+	return "", false
+}
+
+// dirNames lists a directory without touching *testing.T, so the fake spawns
+// (which run on the manager goroutine) can report problems as errors.
+func dirNames(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names, nil
+}
+
+// writeReportedFiles creates the files the given yt-dlp lines say were written,
+// so the staging step has real bytes to copy.
+func writeReportedFiles(lines []string) error {
+	for _, line := range lines {
+		for _, path := range []string{destinationPath(line), alreadyDownloadedPath(line), mergedPath(line)} {
+			if path == "" {
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, []byte("payload "+filepath.Base(path)), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// stagedSpawn answers a download the way yt-dlp does: it writes the files its
+// lines name inside the staging directory ytd passed through -P home:.
+func stagedSpawn(lines func(dir string) []string, waitErr error) SpawnFunc {
+	return func(ctx context.Context, cmd, env []string) (Proc, error) {
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
+		body := lines(dir)
+		if err := writeReportedFiles(body); err != nil {
+			return nil, err
+		}
+		return &fakeProc{reader: strings.NewReader(strings.Join(body, "\n") + "\n"), waitErr: waitErr}, nil
+	}
+}
+
+// newStagingManager builds a pool whose staging root is a temp dir, so no test
+// ever writes to the real user state directory.
+func newStagingManager(t *testing.T, outDir string, maxConcurrent int, onUpdate func(format.Job)) *Manager {
+	t.Helper()
+	manager := NewManager(outDir, maxConcurrent, onUpdate)
+	manager.StagingRoot = t.TempDir()
+	manager.Prefix = []string{"yt-dlp"}
+	return manager
+}
+
+func TestManagerStagesTheDownloadThenCopiesItToTheOutputDir(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	staging := manager.StagingRoot
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
+		if dir == outDir {
+			return nil, fmt.Errorf("yt-dlp was pointed at the output directory")
+		}
+		if names, err := dirNames(outDir); err != nil {
+			return nil, err
+		} else if len(names) != 0 {
+			return nil, fmt.Errorf("the output dir already holds %v before the download finished", names)
+		}
+		body := []string{
+			"[download] Destination: " + filepath.Join(dir, "a.mp4"),
+			"[download]  50.0% of 1MiB at 1MiB/s ETA 00:01",
+			"[download] 100% of 1MiB in 00:00:01 at 1MiB/s",
+		}
+		if err := writeReportedFiles(body); err != nil {
+			return nil, err
+		}
+		return &fakeProc{reader: strings.NewReader(strings.Join(body, "\n") + "\n")}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "URL"))
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done || final.Percent != 100 {
+		t.Fatalf("final = %+v", final)
+	}
+	wantPath := filepath.Join(outDir, "a.mp4")
+	if final.Path != wantPath {
+		t.Errorf("path = %q, want %q", final.Path, wantPath)
+	}
+	if content, err := os.ReadFile(wantPath); err != nil || string(content) != "payload a.mp4" {
+		t.Errorf("output file = %q err=%v", content, err)
+	}
+	if names, err := dirNames(outDir); err != nil || len(names) != 1 || names[0] != "a.mp4" {
+		t.Errorf("output dir = %v err=%v, want only the finished file", names, err)
+	}
+	if _, err := os.Stat(filepath.Join(staging, "1")); !os.IsNotExist(err) {
+		t.Errorf("the staging dir survived the copy: %v", err)
+	}
+}
+
+func TestManagerKeepsTheStagedSubdirectoryInTheOutputDir(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	manager.Spawn = stagedSpawn(func(dir string) []string {
+		return []string{"[download] Destination: " + filepath.Join(dir, "channel", "a.mp4")}
+	}, nil)
+
+	manager.Submit(*format.NewJob(1, "URL"))
+	manager.Wait()
+
+	wantPath := filepath.Join(outDir, "channel", "a.mp4")
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done || final.Path != wantPath {
+		t.Fatalf("final = %+v, want %q", final, wantPath)
+	}
+	if _, err := os.Stat(wantPath); err != nil {
+		t.Errorf("output file: %v", err)
+	}
+}
+
+func TestManagerCopyFailureMarksTheRowAndLeavesNoTempFile(t *testing.T) {
+	parent := t.TempDir()
+	blocked := filepath.Join(parent, "output")
+	if err := os.WriteFile(blocked, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manager := newStagingManager(t, blocked, 1, nil)
+	manager.Spawn = stagedSpawn(func(dir string) []string {
+		return []string{"[download] Destination: " + filepath.Join(dir, "a.mp4")}
+	}, nil)
+
+	manager.Submit(*format.NewJob(1, "URL"))
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Error || final.Error == "" {
+		t.Fatalf("final = %+v, want a copy failure", final)
+	}
+	if content, err := os.ReadFile(blocked); err != nil || string(content) != "keep" {
+		t.Errorf("the output path was touched: %q err=%v", content, err)
+	}
+	if names, err := dirNames(parent); err != nil || len(names) != 1 || names[0] != "output" {
+		t.Errorf("temp files left behind: %v err=%v", names, err)
+	}
+}
+
+func TestManagerCancelRemovesTheStagingDirAndLeavesTheOutputDirEmpty(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	started := make(chan struct{})
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.mp4.part"), []byte("partial"), 0o644); err != nil {
+			return nil, err
+		}
+		return &blockingProc{ctx: ctx, started: started}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "URL"))
+	<-started
+	if !manager.Cancel(1) {
+		t.Fatal("Cancel should report a running job")
+	}
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Cancelled {
+		t.Errorf("status = %q, want cancelled", final.Status)
+	}
+	if names, err := dirNames(outDir); err != nil || len(names) != 0 {
+		t.Errorf("the output dir got partial files: %v err=%v", names, err)
+	}
+	if _, err := os.Stat(filepath.Join(manager.StagingRoot, "1")); !os.IsNotExist(err) {
+		t.Errorf("the staging dir survived the cancel: %v", err)
+	}
+}
+
+func TestManagerFailureRemovesStagingAndLeavesTheOutputDirEmpty(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.mp4.part"), []byte("partial"), 0o644); err != nil {
+			return nil, err
+		}
+		return &fakeProc{reader: strings.NewReader("ERROR: boom\n"), waitErr: fmt.Errorf("exit status 1")}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "URL"))
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Error {
+		t.Fatalf("status = %q, want error", final.Status)
+	}
+	if names, err := dirNames(outDir); err != nil || len(names) != 0 {
+		t.Errorf("the output dir got partial files: %v err=%v", names, err)
+	}
+	if _, err := os.Stat(filepath.Join(manager.StagingRoot, "1")); !os.IsNotExist(err) {
+		t.Errorf("the staging dir survived the failure: %v", err)
+	}
+}
+
+func TestManagerResumesInsideTheExistingStagingDir(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	staged := filepath.Join(manager.StagingRoot, "1", "a.mp4")
+	if err := os.MkdirAll(filepath.Dir(staged), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("already here"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
+		if dir != filepath.Dir(staged) {
+			return nil, fmt.Errorf("staging dir = %q, want %q", dir, filepath.Dir(staged))
+		}
+		if _, err := os.Stat(staged); err != nil {
+			return nil, fmt.Errorf("the staged file was wiped at job start: %w", err)
+		}
+		return &fakeProc{reader: strings.NewReader("[download] " + staged + " has already been downloaded\n")}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "URL"))
+	manager.Wait()
+
+	wantPath := filepath.Join(outDir, "a.mp4")
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done || final.Path != wantPath {
+		t.Fatalf("final = %+v, want %q", final, wantPath)
+	}
+	if content, err := os.ReadFile(wantPath); err != nil || string(content) != "already here" {
+		t.Errorf("output file = %q err=%v", content, err)
+	}
+	if _, err := os.Stat(filepath.Join(manager.StagingRoot, "1")); !os.IsNotExist(err) {
+		t.Errorf("the staging dir survived the copy: %v", err)
+	}
+}
+
+func TestManagerRefusesToCopyAFileStagedOutsideTheStagingDir(t *testing.T) {
+	outDir := t.TempDir()
+	elsewhere := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		path := filepath.Join(elsewhere, "a.mp4")
+		if err := os.WriteFile(path, []byte("foreign"), 0o644); err != nil {
+			return nil, err
+		}
+		return &fakeProc{reader: strings.NewReader("[download] Destination: " + path + "\n")}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "URL"))
+	manager.Wait()
+
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Error {
+		t.Fatalf("status = %q, want error", final.Status)
+	}
+	if names, err := dirNames(outDir); err != nil || len(names) != 0 {
+		t.Errorf("a file outside the staging dir reached the output dir: %v err=%v", names, err)
+	}
+}
+
+func TestManagerRemoveNeverStartsAQueuedJob(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	started := make(chan struct{})
+	var mu sync.Mutex
+	var commands [][]string
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		mu.Lock()
+		commands = append(commands, append([]string{}, cmd...))
+		index := len(commands)
+		mu.Unlock()
+		if index == 1 {
+			return &blockingProc{ctx: ctx, started: started}, nil
+		}
+		return &fakeProc{reader: strings.NewReader("")}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "https://example.test/first"))
+	<-started
+	manager.Submit(*format.NewJob(2, "https://example.test/second"))
+	manager.Remove(2)
+	manager.Cancel(1)
+	manager.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(commands) != 1 {
+		t.Fatalf("spawned %d processes, want only the first job: %v", len(commands), commands)
+	}
+	if _, ok := manager.Snapshot(2); ok {
+		t.Error("the removed job is still tracked")
+	}
+	if _, err := os.Stat(filepath.Join(manager.StagingRoot, "2")); !os.IsNotExist(err) {
+		t.Errorf("the removed job kept its staging dir: %v", err)
+	}
+}
+
+func TestManagerCancelQueuedJobNeverStartsIt(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	started := make(chan struct{})
+	var mu sync.Mutex
+	var commands [][]string
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		mu.Lock()
+		commands = append(commands, append([]string{}, cmd...))
+		index := len(commands)
+		mu.Unlock()
+		if index == 1 {
+			return &blockingProc{ctx: ctx, started: started}, nil
+		}
+		return &fakeProc{reader: strings.NewReader("")}, nil
+	}
+
+	manager.Submit(*format.NewJob(1, "https://example.test/first"))
+	<-started
+	manager.Submit(*format.NewJob(2, "https://example.test/second"))
+	if !manager.Cancel(2) {
+		t.Fatal("Cancel should report the queued job")
+	}
+	manager.Cancel(1)
+	manager.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(commands) != 1 {
+		t.Fatalf("spawned %d processes, want only the first job: %v", len(commands), commands)
+	}
+	if _, err := os.Stat(filepath.Join(manager.StagingRoot, "2")); !os.IsNotExist(err) {
+		t.Errorf("the cancelled queued job kept its staging dir: %v", err)
+	}
+}
+
+func TestManagerReplaceRunsTheNewSelectionAfterTheOldProcessExits(t *testing.T) {
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	started := make(chan struct{})
+	var mu sync.Mutex
+	var commands [][]string
+	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
+		mu.Lock()
+		commands = append(commands, append([]string{}, cmd...))
+		index := len(commands)
+		mu.Unlock()
+		if index == 1 {
+			return &blockingProc{ctx: ctx, started: started}, nil
+		}
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
+		body := []string{
+			"[download] Destination: " + filepath.Join(dir, "b.mp4"),
+			"[download] 100% of 1MiB in 00:00:01 at 1MiB/s",
+		}
+		if err := writeReportedFiles(body); err != nil {
+			return nil, err
+		}
+		return &fakeProc{reader: strings.NewReader(strings.Join(body, "\n") + "\n")}, nil
+	}
+
+	job := *format.NewJob(1, "URL")
+	job.VideoID = "137"
+	manager.Submit(job)
+	<-started
+	job.VideoID = "399"
+	if !manager.Replace(job) {
+		t.Fatal("Replace should accept the new row")
+	}
+	manager.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(commands) != 2 {
+		t.Fatalf("spawned %d processes, want 2: %v", len(commands), commands)
+	}
+	if first := strings.Join(commands[0], " "); !strings.Contains(first, "-f 137") {
+		t.Errorf("first command = %v", commands[0])
+	}
+	if second := strings.Join(commands[1], " "); !strings.Contains(second, "-f 399") {
+		t.Errorf("the new selection never ran: %v", commands[1])
+	}
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done || final.Path != filepath.Join(outDir, "b.mp4") {
+		t.Errorf("final = %+v", final)
+	}
+}
+
 func recorder() (func(format.Job), func() []format.Job) {
 	var mu sync.Mutex
 	var updates []format.Job
@@ -467,12 +888,14 @@ func recorder() (func(format.Job), func() []format.Job) {
 
 func TestManagerReportsProgressThenDone(t *testing.T) {
 	onUpdate, updates := recorder()
-	manager := NewManager(t.TempDir(), 1, onUpdate)
-	manager.Prefix = []string{"yt-dlp"}
-	manager.Spawn = staticSpawn([]string{
-		"[download] Destination: /out/a.mp4",
-		"[download]  45.2% of 1.32GiB at 2.10MiB/s ETA 00:12",
-		"[download] 100% of 9.80MiB in 00:00:08 at 1.18MiB/s",
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, onUpdate)
+	manager.Spawn = stagedSpawn(func(dir string) []string {
+		return []string{
+			"[download] Destination: " + filepath.Join(dir, "a.mp4"),
+			"[download]  45.2% of 1.32GiB at 2.10MiB/s ETA 00:12",
+			"[download] 100% of 9.80MiB in 00:00:08 at 1.18MiB/s",
+		}
 	}, nil)
 
 	job := format.NewJob(1, "URL")
@@ -488,8 +911,8 @@ func TestManagerReportsProgressThenDone(t *testing.T) {
 	if final.Status != format.Done || final.Percent != 100 {
 		t.Errorf("final = %+v", final)
 	}
-	if final.Path != "/out/a.mp4" {
-		t.Errorf("path = %q", final.Path)
+	if want := filepath.Join(outDir, "a.mp4"); final.Path != want {
+		t.Errorf("path = %q, want %q", final.Path, want)
 	}
 	seenProgress := false
 	for _, update := range updates() {
@@ -504,6 +927,7 @@ func TestManagerReportsProgressThenDone(t *testing.T) {
 
 func TestManagerForwardsYtDlpChatterToTheLog(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.Spawn = staticSpawn([]string{
 		"[youtube] Extracting URL: https://example.test/a",
@@ -550,6 +974,7 @@ func TestManagerForwardsYtDlpChatterToTheLog(t *testing.T) {
 
 func TestManagerCapsForwardedLines(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	chatter := make([]string, 0, 200)
 	for index := 0; index < 200; index++ {
@@ -569,6 +994,7 @@ func TestManagerCapsForwardedLines(t *testing.T) {
 
 func TestManagerSkipsRepeatedChatter(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.Spawn = staticSpawn([]string{
 		"[download] Got error: timeout. Retrying (1/10)...",
@@ -586,25 +1012,35 @@ func TestManagerSkipsRepeatedChatter(t *testing.T) {
 }
 
 func TestManagerReportsTheMergedFile(t *testing.T) {
-	manager := NewManager(t.TempDir(), 1, nil)
-	manager.Prefix = []string{"yt-dlp"}
-	manager.Spawn = staticSpawn([]string{
-		`[download] Destination: /out/a.f398.mp4`,
-		`[download] Destination: /out/a.f140.m4a`,
-		`[Merger] Merging formats into "/out/a.mp4"`,
+	outDir := t.TempDir()
+	manager := newStagingManager(t, outDir, 1, nil)
+	manager.Spawn = stagedSpawn(func(dir string) []string {
+		return []string{
+			`[download] Destination: ` + filepath.Join(dir, "a.f398.mp4"),
+			`[download] Destination: ` + filepath.Join(dir, "a.f140.m4a"),
+			`[Merger] Merging formats into "` + filepath.Join(dir, "a.mp4") + `"`,
+		}
 	}, nil)
 
 	manager.Submit(*format.NewJob(9, "URL"))
 	manager.Wait()
 
 	final, _ := manager.Snapshot(9)
-	if final.Path != "/out/a.mp4" {
-		t.Errorf("path = %q, want the merged file", final.Path)
+	wantPath := filepath.Join(outDir, "a.mp4")
+	if final.Path != wantPath {
+		t.Errorf("path = %q, want the merged file at %q", final.Path, wantPath)
+	}
+	if content, err := os.ReadFile(wantPath); err != nil || string(content) != "payload a.mp4" {
+		t.Errorf("merged output = %q err=%v", content, err)
+	}
+	if names, err := dirNames(outDir); err != nil || len(names) != 1 || names[0] != "a.mp4" {
+		t.Errorf("output dir = %v err=%v, the stream files must not be copied", names, err)
 	}
 }
 
 func TestManagerMarksErrors(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	message := "ERROR: [youtube] x: Video unavailable " + strings.Repeat("and the explanation keeps going ", 8) + "END"
 	manager.Spawn = staticSpawn([]string{message}, fmt.Errorf("exit status 1"))
@@ -642,6 +1078,7 @@ func TestManagerCapsConcurrency(t *testing.T) {
 		return &fakeProc{reader: strings.NewReader("[download] 100% of 1MiB at 1MiB/s\n")}, nil
 	}
 	manager := NewManager(t.TempDir(), 2, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.Spawn = spawn
 
@@ -663,6 +1100,7 @@ func TestManagerCapsConcurrency(t *testing.T) {
 
 func TestManagerDedupesSubmits(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.Spawn = staticSpawn([]string{"[download] 100% of 1MiB at 1MiB/s"}, nil)
 	job := format.NewJob(3, "URL")
@@ -680,6 +1118,7 @@ func TestManagerDedupesSubmits(t *testing.T) {
 
 func TestManagerCancelMarksCancelled(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	blocked := make(chan struct{})
 	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
@@ -747,11 +1186,15 @@ func hybridJob() format.Job {
 	return job
 }
 
-// hybridSpawn serves one single-stream download: it creates the destination and
-// reports it the way yt-dlp does.
-func hybridSpawn(t *testing.T, outDir string, commands *[][]string) SpawnFunc {
+// hybridSpawn serves one single-stream download: it creates the destination
+// inside the staging directory ytd passed and reports it the way yt-dlp does.
+func hybridSpawn(commands *[][]string) SpawnFunc {
 	return func(ctx context.Context, cmd, env []string) (Proc, error) {
 		*commands = append(*commands, append([]string{}, cmd...))
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
 		formatID := ""
 		for index, arg := range cmd {
 			if arg == "-f" && index+1 < len(cmd) {
@@ -762,7 +1205,10 @@ func hybridSpawn(t *testing.T, outDir string, commands *[][]string) SpawnFunc {
 		if formatID == "140" {
 			ext = ".m4a"
 		}
-		path := filepath.Join(outDir, "stream-"+formatID+ext)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		path := filepath.Join(dir, "stream-"+formatID+ext)
 		if err := os.WriteFile(path, []byte("stream-"+formatID), 0o644); err != nil {
 			return nil, err
 		}
@@ -779,19 +1225,23 @@ func TestManagerMergesStreamsInGoWithoutFFmpeg(t *testing.T) {
 	outDir := t.TempDir()
 	onUpdate, updates := recorder()
 	manager := NewManager(outDir, 1, onUpdate)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = ""
 	manager.NativeMerge = false
 	manager.MergeFormat = "mp4"
 
 	var commands [][]string
-	manager.Spawn = hybridSpawn(t, outDir, &commands)
+	manager.Spawn = hybridSpawn(&commands)
 	manager.Merge = func(videoPath, audioPath, outPath string) error {
 		if _, err := os.Stat(videoPath); err != nil {
 			t.Errorf("merge started before the video existed: %v", err)
 		}
 		if _, err := os.Stat(audioPath); err != nil {
 			t.Errorf("merge started before the audio existed: %v", err)
+		}
+		if filepath.Dir(videoPath) == outDir || filepath.Dir(audioPath) == outDir {
+			t.Errorf("the streams were written into the output dir: %s %s", videoPath, audioPath)
 		}
 		return os.WriteFile(outPath, []byte("merged"), 0o644)
 	}
@@ -813,6 +1263,12 @@ func TestManagerMergesStreamsInGoWithoutFFmpeg(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "stream-140.m4a")); !os.IsNotExist(err) {
 		t.Error("the audio intermediate must be removed")
+	}
+	if names, err := dirNames(outDir); err != nil || len(names) != 1 || names[0] != "stream-137.mp4" {
+		t.Errorf("output dir = %v err=%v, want only the merged file", names, err)
+	}
+	if _, err := os.Stat(filepath.Join(manager.StagingRoot, "1")); !os.IsNotExist(err) {
+		t.Errorf("the staging dir survived the merge: %v", err)
 	}
 	if len(commands) != 2 {
 		t.Fatalf("spawned %d processes, want 2", len(commands))
@@ -845,19 +1301,22 @@ func TestManagerWeightsClassicMergeProgressByStreamSize(t *testing.T) {
 	outDir := t.TempDir()
 	onUpdate, updates := recorder()
 	manager := NewManager(outDir, 1, onUpdate)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.MergeFormat = "webm"
 	manager.NativeMerge = false
 	manager.UserPostProcessing = false
-	manager.Spawn = staticSpawn([]string{
-		"[download] Destination: " + filepath.Join(outDir, "a.f303.webm"),
-		"[download]  50.0% of 800B at 100B/s ETA 00:01",
-		"[download] 100% of 800B in 00:00:04 at 100B/s",
-		"[download] Destination: " + filepath.Join(outDir, "a.f251.webm"),
-		"[download]  50.0% of 200B at 100B/s ETA 00:01",
-		"[download] 100% of 200B in 00:00:01 at 100B/s",
-		`[Merger] Merging formats into "` + filepath.Join(outDir, "a.webm") + `"`,
+	manager.Spawn = stagedSpawn(func(dir string) []string {
+		return []string{
+			"[download] Destination: " + filepath.Join(dir, "a.f303.webm"),
+			"[download]  50.0% of 800B at 100B/s ETA 00:01",
+			"[download] 100% of 800B in 00:00:04 at 100B/s",
+			"[download] Destination: " + filepath.Join(dir, "a.f251.webm"),
+			"[download]  50.0% of 200B at 100B/s ETA 00:01",
+			"[download] 100% of 200B in 00:00:01 at 100B/s",
+			`[Merger] Merging formats into "` + filepath.Join(dir, "a.webm") + `"`,
+		}
 	}, nil)
 
 	job := *format.NewJob(1, "URL")
@@ -901,18 +1360,21 @@ func TestManagerWeightsClassicMergeProgressWhenSizesAreUnknown(t *testing.T) {
 	outDir := t.TempDir()
 	onUpdate, updates := recorder()
 	manager := NewManager(outDir, 1, onUpdate)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.MergeFormat = "webm"
 	manager.NativeMerge = false
 	manager.UserPostProcessing = false
-	manager.Spawn = staticSpawn([]string{
-		"[download] Destination: " + filepath.Join(outDir, "a.f303.webm"),
-		"[download]  50.0% of 800MiB at 1MiB/s ETA 00:01",
-		"[download] 100% of 800MiB in 00:00:04 at 1MiB/s",
-		"[download] Destination: " + filepath.Join(outDir, "a.f251.webm"),
-		"[download]  50.0% of 200MiB at 1MiB/s ETA 00:01",
-		"[download] 100% of 200MiB in 00:00:01 at 1MiB/s",
+	manager.Spawn = stagedSpawn(func(dir string) []string {
+		return []string{
+			"[download] Destination: " + filepath.Join(dir, "a.f303.webm"),
+			"[download]  50.0% of 800MiB at 1MiB/s ETA 00:01",
+			"[download] 100% of 800MiB in 00:00:04 at 1MiB/s",
+			"[download] Destination: " + filepath.Join(dir, "a.f251.webm"),
+			"[download]  50.0% of 200MiB at 1MiB/s ETA 00:01",
+			"[download] 100% of 200MiB in 00:00:01 at 1MiB/s",
+		}
 	}, nil)
 
 	job := *format.NewJob(1, "URL")
@@ -945,6 +1407,7 @@ func TestManagerWeightsClassicMergeProgressWhenSizesAreUnknown(t *testing.T) {
 
 func TestManagerRefusesSeparateStreamsWithoutFFmpeg(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = ""
 	manager.NativeMerge = false
@@ -978,6 +1441,7 @@ func TestManagerRefusesSeparateStreamsWithoutFFmpeg(t *testing.T) {
 
 func TestManagerKeepsClassicMergeWhenTheConfigPostProcesses(t *testing.T) {
 	manager := NewManager(t.TempDir(), 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.NativeMerge = false
@@ -987,12 +1451,24 @@ func TestManagerKeepsClassicMergeWhenTheConfigPostProcesses(t *testing.T) {
 	var got []string
 	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
 		got = append([]string{}, cmd...)
-		return &fakeProc{reader: strings.NewReader(`[Merger] Merging formats into "/out/a.mp4"` + "\n")}, nil
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
+		lines := []string{`[Merger] Merging formats into "` + filepath.Join(dir, "a.mp4") + `"`}
+		if err := writeReportedFiles(lines); err != nil {
+			return nil, err
+		}
+		return &fakeProc{reader: strings.NewReader(strings.Join(lines, "\n") + "\n")}, nil
 	}
 
 	manager.Submit(hybridJob())
 	manager.Wait()
 
+	final, _ := manager.Snapshot(1)
+	if final.Status != format.Done {
+		t.Fatalf("final = %+v", final)
+	}
 	joined := strings.Join(got, " ")
 	if !strings.Contains(joined, "-f 137+140") {
 		t.Errorf("classic merge lost the selector: %v", got)
@@ -1005,6 +1481,7 @@ func TestManagerKeepsClassicMergeWhenTheConfigPostProcesses(t *testing.T) {
 func TestManagerTriesGoFirstWhenFFmpegExists(t *testing.T) {
 	outDir := t.TempDir()
 	manager := NewManager(outDir, 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.NativeMerge = false
@@ -1012,7 +1489,7 @@ func TestManagerTriesGoFirstWhenFFmpegExists(t *testing.T) {
 	manager.MergeFormat = "mp4"
 
 	var commands [][]string
-	manager.Spawn = hybridSpawn(t, outDir, &commands)
+	manager.Spawn = hybridSpawn(&commands)
 	manager.Merge = func(videoPath, audioPath, outPath string) error {
 		return os.WriteFile(outPath, []byte("merged"), 0o644)
 	}
@@ -1038,6 +1515,7 @@ func TestManagerTriesGoFirstWhenFFmpegExists(t *testing.T) {
 func TestManagerFallsBackToFFmpegWhenTheGoMergeFails(t *testing.T) {
 	outDir := t.TempDir()
 	manager := NewManager(outDir, 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = "/usr/bin/ffmpeg"
 	manager.NativeMerge = false
@@ -1047,6 +1525,10 @@ func TestManagerFallsBackToFFmpegWhenTheGoMergeFails(t *testing.T) {
 	var commands [][]string
 	manager.Spawn = func(ctx context.Context, cmd, env []string) (Proc, error) {
 		commands = append(commands, append([]string{}, cmd...))
+		dir, ok := stagingDirFrom(cmd)
+		if !ok {
+			return nil, fmt.Errorf("command has no -P home:<dir>: %v", cmd)
+		}
 		formatID := ""
 		for index, arg := range cmd {
 			if arg == "-f" && index+1 < len(cmd) {
@@ -1054,14 +1536,20 @@ func TestManagerFallsBackToFFmpegWhenTheGoMergeFails(t *testing.T) {
 			}
 		}
 		if strings.Contains(formatID, "+") {
-			return &fakeProc{reader: strings.NewReader(
-				`[Merger] Merging formats into "` + filepath.Join(outDir, "final.mp4") + `"` + "\n")}, nil
+			lines := []string{`[Merger] Merging formats into "` + filepath.Join(dir, "final.mp4") + `"`}
+			if err := writeReportedFiles(lines); err != nil {
+				return nil, err
+			}
+			return &fakeProc{reader: strings.NewReader(strings.Join(lines, "\n") + "\n")}, nil
 		}
 		ext := ".mp4"
 		if formatID == "140" {
 			ext = ".m4a"
 		}
-		path := filepath.Join(outDir, "stream-"+formatID+ext)
+		path := filepath.Join(dir, "stream-"+formatID+ext)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
 		if err := os.WriteFile(path, []byte("stream"), 0o644); err != nil {
 			return nil, err
 		}
@@ -1081,6 +1569,9 @@ func TestManagerFallsBackToFFmpegWhenTheGoMergeFails(t *testing.T) {
 	if len(commands) != 3 {
 		t.Fatalf("spawned %d processes, want 2 streams + 1 classic merge", len(commands))
 	}
+	if want := filepath.Join(outDir, "final.mp4"); final.Path != want {
+		t.Errorf("path = %q, want the fallback output %q", final.Path, want)
+	}
 	classic := strings.Join(commands[2], " ")
 	if !strings.Contains(classic, "-f 137+140") || strings.Contains(classic, "--fixup never") {
 		t.Errorf("classic fallback = %v", commands[2])
@@ -1090,6 +1581,7 @@ func TestManagerFallsBackToFFmpegWhenTheGoMergeFails(t *testing.T) {
 func TestManagerMergeFailureWithoutFFmpegStaysAnError(t *testing.T) {
 	outDir := t.TempDir()
 	manager := NewManager(outDir, 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = []string{"yt-dlp"}
 	manager.FFmpegPath = ""
 	manager.NativeMerge = false
@@ -1097,7 +1589,7 @@ func TestManagerMergeFailureWithoutFFmpegStaysAnError(t *testing.T) {
 	manager.MergeFormat = "mp4"
 
 	var commands [][]string
-	manager.Spawn = hybridSpawn(t, outDir, &commands)
+	manager.Spawn = hybridSpawn(&commands)
 	manager.Merge = func(videoPath, audioPath, outPath string) error {
 		return fmt.Errorf("unsupported layout")
 	}
@@ -1194,6 +1686,7 @@ func TestHybridDownloadRealURL(t *testing.T) {
 	job.VideoID, job.AudioID = videoID, audioID
 	outDir := t.TempDir()
 	manager := NewManager(outDir, 1, nil)
+	manager.StagingRoot = t.TempDir()
 	manager.Prefix = resolution.Prefix
 	manager.NativeMerge = true
 	// Force the Go path even when this machine has ffmpeg.

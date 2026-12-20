@@ -64,6 +64,17 @@ func StateDir(system, home string, env map[string]string) string {
 	return filepath.Join(home, ".local", "state", "ytd")
 }
 
+// StagingDir is where in-progress downloads are written, one subdirectory per
+// job: $StateDir/staging. The finished file is copied to the output directory
+// from there.
+func StagingDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "."
+	}
+	return filepath.Join(StateDir(runtime.GOOS, home, environ()), "staging")
+}
+
 func environ() map[string]string {
 	entries := os.Environ()
 	out := make(map[string]string, len(entries))

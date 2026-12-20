@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -611,7 +612,7 @@ func TestStartAllQueuesPendingRows(t *testing.T) {
 	if !model.manager.Busy() {
 		t.Error("the manager did not receive the pending rows")
 	}
-	model.manager.Wait()
+	waitManager(t, model)
 }
 
 type yieldingProc struct{}
@@ -1126,7 +1127,7 @@ func TestRestoredDownloadIsQueuedAgain(t *testing.T) {
 	if !strings.Contains(model.logText(), "resuming 1") {
 		t.Errorf("the interrupted download was not re-queued: %v", model.logLines)
 	}
-	model.manager.Wait()
+	waitManager(t, model)
 }
 
 func TestCorruptQueueFileDoesNotBlockStartup(t *testing.T) {
@@ -1323,5 +1324,387 @@ func TestUnrelatedUpdatesDoNotRescheduleTheNotice(t *testing.T) {
 		if _, cmd := model.Update(msg); cmd != nil {
 			t.Errorf("%T scheduled another notice timer", msg)
 		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// staging and the output directory
+// ---------------------------------------------------------------------------
+
+// ctxProc only finishes when its context is cancelled, so a test can observe
+// a download while it runs.
+type ctxProc struct {
+	ctx     context.Context
+	started chan struct{}
+	once    sync.Once
+}
+
+func (p *ctxProc) Read(buffer []byte) (int, error) {
+	p.once.Do(func() { close(p.started) })
+	<-p.ctx.Done()
+	return 0, p.ctx.Err()
+}
+func (p *ctxProc) Wait() error { return p.ctx.Err() }
+func (p *ctxProc) Kill() error { return nil }
+
+// lineProc replays canned yt-dlp output and exits cleanly.
+type lineProc struct{ reader io.Reader }
+
+func (p *lineProc) Read(buffer []byte) (int, error) { return p.reader.Read(buffer) }
+func (p *lineProc) Wait() error                     { return nil }
+func (p *lineProc) Kill() error                     { return nil }
+
+func blockingSpawn(started chan struct{}) ytdlp.SpawnFunc {
+	return func(ctx context.Context, cmd, env []string) (ytdlp.Proc, error) {
+		return &ctxProc{ctx: ctx, started: started}, nil
+	}
+}
+
+// downloadDirFrom reads the staging directory the manager passed to yt-dlp.
+func downloadDirFrom(cmd []string) string {
+	for index, arg := range cmd {
+		if arg == "-P" && index+1 < len(cmd) {
+			return strings.TrimPrefix(cmd[index+1], "home:")
+		}
+	}
+	return ""
+}
+
+// waitManager waits for the manager, failing the test instead of hanging when
+// a download was never cancelled.
+func waitManager(t *testing.T, model *Model) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		model.manager.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the manager did not finish: a running download was not cancelled")
+	}
+}
+
+// stagedRowDir creates the staging directory the model's manager uses for a
+// row, with an optional stale partial file inside.
+func stagedRowDir(t *testing.T, model *Model, uid int) string {
+	t.Helper()
+	dir := model.manager.StagingDir(uid)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestDeleteKeepsTheFinishedOutputFileAndClearsStaging(t *testing.T) {
+	outDir := t.TempDir()
+	model := newModel(t, Options{OutDir: outDir})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+
+	outputPath := filepath.Join(outDir, "a.mp4")
+	if err := os.WriteFile(outputPath, []byte("finished"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model.jobs[0].Status = format.Done
+	model.jobs[0].Path = outputPath
+	staging := stagedRowDir(t, model, model.jobs[0].UID)
+	if err := os.WriteFile(filepath.Join(staging, "a.mp4.part"), []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	press(model, "delete")
+
+	if len(model.jobs) != 0 {
+		t.Fatalf("jobs after delete = %d, want 0", len(model.jobs))
+	}
+	if content, err := os.ReadFile(outputPath); err != nil || string(content) != "finished" {
+		t.Errorf("deleting the row touched the finished file: %q err=%v", content, err)
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Error("the deleted row kept its staging dir")
+	}
+}
+
+func TestDeleteCancelsTheRunningDownloadAndClearsStaging(t *testing.T) {
+	outDir := t.TempDir()
+	started := make(chan struct{})
+	model := newModel(t, Options{OutDir: outDir, Spawn: blockingSpawn(started)})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	job := model.jobs[0]
+	job.Status = format.Downloading
+	if added := model.manager.Submit(job); added != 1 {
+		t.Fatalf("submitted = %d, want 1", added)
+	}
+	<-started
+	staging := model.manager.StagingDir(job.UID)
+	if _, err := os.Stat(staging); err != nil {
+		t.Fatalf("staging was not created on demand: %v", err)
+	}
+
+	press(model, "delete")
+	waitManager(t, model)
+
+	if len(model.jobs) != 0 {
+		t.Errorf("jobs after delete = %d, want 0", len(model.jobs))
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Error("the cancelled row kept its staging dir")
+	}
+	if entries, err := os.ReadDir(outDir); err != nil || len(entries) != 0 {
+		t.Errorf("the output dir got files: %v err=%v", entries, err)
+	}
+}
+
+func TestDeleteOfAQueuedRowNeverStartsIt(t *testing.T) {
+	started := make(chan struct{})
+	var mu sync.Mutex
+	var commands [][]string
+	spawn := func(ctx context.Context, cmd, env []string) (ytdlp.Proc, error) {
+		mu.Lock()
+		commands = append(commands, append([]string{}, cmd...))
+		index := len(commands)
+		mu.Unlock()
+		if index == 1 {
+			return &ctxProc{ctx: ctx, started: started}, nil
+		}
+		return &yieldingProc{}, nil
+	}
+	model := newModel(t, Options{Spawn: spawn})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/first")
+	analyzedRow(t, model, "https://example.test/second")
+	first, second := model.jobs[0], model.jobs[1]
+	first.Status = format.Downloading
+	if added := model.manager.Submit(first); added != 1 {
+		t.Fatalf("first submitted = %d, want 1", added)
+	}
+	<-started
+	if added := model.manager.Submit(second); added != 1 {
+		t.Fatalf("second submitted = %d, want 1", added)
+	}
+
+	model.focus = 1
+	model.refreshDerived()
+	press(model, "delete")
+
+	if len(model.jobs) != 1 || model.jobs[0].UID != first.UID {
+		t.Fatalf("jobs after delete = %+v", model.jobs)
+	}
+	if _, ok := model.manager.Snapshot(second.UID); ok {
+		t.Error("the deleted queued row is still tracked by the manager")
+	}
+
+	model.manager.Cancel(first.UID)
+	waitManager(t, model)
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, cmd := range commands {
+		if strings.Contains(strings.Join(cmd, " "), "https://example.test/second") {
+			t.Errorf("the deleted queued row started: %v", cmd)
+		}
+	}
+}
+
+func TestCancelKeyClearsTheStagingDir(t *testing.T) {
+	started := make(chan struct{})
+	model := newModel(t, Options{Spawn: blockingSpawn(started)})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	job := model.jobs[0]
+	job.Status = format.Downloading
+	model.jobs[0] = job
+	if added := model.manager.Submit(job); added != 1 {
+		t.Fatalf("submitted = %d, want 1", added)
+	}
+	<-started
+	staging := model.manager.StagingDir(job.UID)
+
+	press(model, "x")
+	waitManager(t, model)
+
+	if model.jobs[0].Status != format.Cancelled {
+		t.Errorf("status = %q, want cancelled", model.jobs[0].Status)
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Error("cancelling kept the staging dir")
+	}
+}
+
+func TestEditorFormatChangeRedownloadsTheNewSelection(t *testing.T) {
+	outDir := t.TempDir()
+	var mu sync.Mutex
+	var commands [][]string
+	spawn := func(ctx context.Context, cmd, env []string) (ytdlp.Proc, error) {
+		mu.Lock()
+		commands = append(commands, append([]string{}, cmd...))
+		mu.Unlock()
+		dir := downloadDirFrom(cmd)
+		if dir == "" || dir == outDir {
+			return nil, errors.New("download was not pointed at a staging dir")
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.mp4"), []byte("new"), 0o644); err != nil {
+			return nil, err
+		}
+		lines := []string{
+			"[download] Destination: " + filepath.Join(dir, "a.mp4"),
+			"[download] 100% of 1MiB in 00:00:01 at 1MiB/s",
+		}
+		return &lineProc{reader: strings.NewReader(strings.Join(lines, "\n") + "\n")}, nil
+	}
+	model := newModel(t, Options{OutDir: outDir, Spawn: spawn})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	uid := model.jobs[0].UID
+	oldOutput := filepath.Join(outDir, "old.mp4")
+	if err := os.WriteFile(oldOutput, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model.jobs[0].Status = format.Done
+	model.jobs[0].VideoID, model.jobs[0].AudioID = "137", "140"
+	model.jobs[0].Path = oldOutput
+	staging := stagedRowDir(t, model, uid)
+	stale := filepath.Join(staging, "old.part")
+	if err := os.WriteFile(stale, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	press(model, "e")
+	editor := model.editor
+	if editor == nil {
+		t.Fatal("editor did not open")
+	}
+	editor.videoSel = indexOfFormat(editor.video, "399")
+	press(model, "enter")
+	waitManager(t, model)
+
+	mu.Lock()
+	spawned := len(commands)
+	var got string
+	if spawned > 0 {
+		got = strings.Join(commands[0], " ")
+	}
+	mu.Unlock()
+	if spawned != 1 {
+		t.Fatalf("spawned %d downloads, want 1", spawned)
+	}
+	if !strings.Contains(got, "-f 399+140") {
+		t.Errorf("the new format was not downloaded: %s", got)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Error("the previous staging content survived the format change")
+	}
+	if model.jobs[0].VideoID != "399" || model.jobs[0].AudioID != "140" {
+		t.Errorf("selection = %q/%q, want 399/140", model.jobs[0].VideoID, model.jobs[0].AudioID)
+	}
+	snapshot, _ := model.manager.Snapshot(uid)
+	wantPath := filepath.Join(outDir, "a.mp4")
+	if snapshot.Status != format.Done || snapshot.Path != wantPath {
+		t.Errorf("final = %+v, want done at %q", snapshot, wantPath)
+	}
+	if content, err := os.ReadFile(oldOutput); err != nil || string(content) != "old" {
+		t.Errorf("the previous output file was touched: %q err=%v", content, err)
+	}
+}
+
+func TestEditorFormatChangeOnANeverDownloadedRowOnlyUpdatesSelection(t *testing.T) {
+	var mu sync.Mutex
+	downloads := 0
+	model := newModel(t, Options{Spawn: func(ctx context.Context, cmd, env []string) (ytdlp.Proc, error) {
+		mu.Lock()
+		downloads++
+		mu.Unlock()
+		return &yieldingProc{}, nil
+	}})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	model.jobs[0].VideoID, model.jobs[0].AudioID = "137", "140"
+
+	press(model, "e")
+	editor := model.editor
+	if editor == nil {
+		t.Fatal("editor did not open")
+	}
+	editor.videoSel = indexOfFormat(editor.video, "399")
+	press(model, "enter")
+
+	if model.jobs[0].VideoID != "399" || model.jobs[0].AudioID != "140" {
+		t.Errorf("selection = %q/%q, want 399/140", model.jobs[0].VideoID, model.jobs[0].AudioID)
+	}
+	if model.jobs[0].Status != format.Loaded {
+		t.Errorf("status = %q, want loaded", model.jobs[0].Status)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if downloads != 0 {
+		t.Errorf("a never downloaded row started %d downloads", downloads)
+	}
+}
+
+func TestEditorFormatChangeWhileDownloadingRestartsAfterTheOldProcessExits(t *testing.T) {
+	outDir := t.TempDir()
+	started := make(chan struct{})
+	var mu sync.Mutex
+	var commands [][]string
+	spawn := func(ctx context.Context, cmd, env []string) (ytdlp.Proc, error) {
+		mu.Lock()
+		commands = append(commands, append([]string{}, cmd...))
+		index := len(commands)
+		mu.Unlock()
+		if index == 1 {
+			return &ctxProc{ctx: ctx, started: started}, nil
+		}
+		dir := downloadDirFrom(cmd)
+		if dir == "" || dir == outDir {
+			return nil, errors.New("download was not pointed at a staging dir")
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "b.mp4"), []byte("done"), 0o644); err != nil {
+			return nil, err
+		}
+		lines := []string{
+			"[download] Destination: " + filepath.Join(dir, "b.mp4"),
+			"[download] 100% of 1MiB in 00:00:01 at 1MiB/s",
+		}
+		return &lineProc{reader: strings.NewReader(strings.Join(lines, "\n") + "\n")}, nil
+	}
+	model := newModel(t, Options{OutDir: outDir, Spawn: spawn})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	model.jobs[0].VideoID, model.jobs[0].AudioID = "137", "140"
+	model.jobs[0].Status = format.Downloading
+	job := model.jobs[0]
+	if added := model.manager.Submit(job); added != 1 {
+		t.Fatalf("submitted = %d, want 1", added)
+	}
+	<-started
+
+	press(model, "e")
+	editor := model.editor
+	if editor == nil {
+		t.Fatal("editor did not open")
+	}
+	editor.videoSel = indexOfFormat(editor.video, "399")
+	press(model, "enter")
+	waitManager(t, model)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(commands) != 2 {
+		t.Fatalf("spawned %d downloads, want 2", len(commands))
+	}
+	if first := strings.Join(commands[0], " "); !strings.Contains(first, "-f 137+140") {
+		t.Errorf("first download = %v", commands[0])
+	}
+	if second := strings.Join(commands[1], " "); !strings.Contains(second, "-f 399+140") {
+		t.Errorf("the new format never ran: %v", commands[1])
 	}
 }
