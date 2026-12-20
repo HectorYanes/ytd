@@ -1708,3 +1708,119 @@ func TestEditorFormatChangeWhileDownloadingRestartsAfterTheOldProcessExits(t *te
 		t.Errorf("the new format never ran: %v", commands[1])
 	}
 }
+
+// recordingSpawn records each spawned download and keeps it alive until its
+// context is cancelled, so a test can observe downloads in flight.
+type recordingSpawn struct {
+	mu       sync.Mutex
+	commands [][]string
+	started  chan struct{}
+}
+
+func newRecordingSpawn() *recordingSpawn {
+	return &recordingSpawn{started: make(chan struct{}, 8)}
+}
+
+func (r *recordingSpawn) spawn(ctx context.Context, cmd, env []string) (ytdlp.Proc, error) {
+	r.mu.Lock()
+	r.commands = append(r.commands, append([]string{}, cmd...))
+	r.mu.Unlock()
+	r.started <- struct{}{}
+	return &ctxProc{ctx: ctx, started: make(chan struct{})}, nil
+}
+
+func (r *recordingSpawn) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.commands)
+}
+
+func (r *recordingSpawn) command(index int) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.commands[index], " ")
+}
+
+// applyNextUpdate consumes one manager snapshot and applies it, like the
+// bubbletea loop does in the running app.
+func applyNextUpdate(t *testing.T, model *Model, want format.Status) {
+	t.Helper()
+	select {
+	case job := <-model.updates:
+		model.Update(managerMsg{job: job})
+		if job.Status != want {
+			t.Fatalf("snapshot status = %q, want %q", job.Status, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("no %q snapshot arrived (ui status %q)", want, model.jobs[0].Status)
+	}
+}
+
+func TestEditorFormatChangeOnAPausedRowWaitsForDownload(t *testing.T) {
+	spawn := newRecordingSpawn()
+	model := newModel(t, Options{OutDir: t.TempDir(), Spawn: spawn.spawn})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	model.jobs[0].VideoID, model.jobs[0].AudioID = "137", "140"
+
+	press(model, "d")
+	select {
+	case <-spawn.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first download never started")
+	}
+	applyNextUpdate(t, model, format.Downloading)
+
+	press(model, " ")
+	waitManager(t, model)
+	applyNextUpdate(t, model, format.Paused)
+
+	staging := model.manager.StagingDir(model.jobs[0].UID)
+	partial := filepath.Join(staging, "a.mp4.part")
+	if err := os.WriteFile(partial, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	press(model, "e")
+	editor := model.editor
+	if editor == nil {
+		t.Fatal("editor did not open on the paused row")
+	}
+	editor.videoSel = indexOfFormat(editor.video, "399")
+	press(model, "enter")
+
+	if model.jobs[0].Status != format.Loaded {
+		t.Errorf("status after the format change = %q, want loaded", model.jobs[0].Status)
+	}
+	if _, tracked := model.manager.Snapshot(model.jobs[0].UID); tracked {
+		t.Error("the manager still tracks the paused row: it would start downloading on its own")
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Error("the invalid partial survived the format change")
+	}
+	if got := spawn.count(); got != 1 {
+		t.Fatalf("spawned %d downloads before pressing d, want 1", got)
+	}
+	if strings.Contains(model.notice, "Already downloading") {
+		t.Errorf("notice = %q", model.notice)
+	}
+
+	press(model, "d")
+	select {
+	case <-spawn.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pressing d did not start the new selection")
+	}
+	if got := spawn.count(); got != 2 {
+		t.Fatalf("spawned %d downloads after pressing d, want 2", got)
+	}
+	if second := spawn.command(1); !strings.Contains(second, "-f 399") || strings.Contains(second, "-f 137") {
+		t.Errorf("the new format never ran: %s", second)
+	}
+	if strings.Contains(model.notice, "Already downloading") {
+		t.Errorf("notice after d = %q", model.notice)
+	}
+
+	model.manager.KillAll()
+	waitManager(t, model)
+}
