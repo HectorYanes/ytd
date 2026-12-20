@@ -323,6 +323,9 @@ func New(options Options) *Model {
 	for _, url := range options.StartURLs {
 		m.initCmds = append(m.initCmds, m.addURL(url)...)
 	}
+	if m.notice != "" {
+		m.initCmds = append(m.initCmds, m.NoticeCmd())
+	}
 
 	m.writeLog("dim", fmt.Sprintf("yt-dlp: %s", m.ytdlpOrigin))
 	if m.ffmpeg != "" {
@@ -503,6 +506,20 @@ func (m *Model) analyzeCmd(uid int, url string) tea.Cmd {
 
 // Update handles one message.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	before := m.noticeAt
+	model, cmd := m.update(msg)
+	// notify() stamps the notice with a fresh timestamp; only then does the
+	// footer need its expiry timer. Comparing the stamp here covers every key
+	// handler and the settings page, and keeps unrelated updates (progress
+	// snapshots, resizes) from arming extra ticks.
+	if m.notice != "" && !m.noticeAt.Equal(before) {
+		cmd = tea.Batch(cmd, m.NoticeCmd())
+	}
+	return model, cmd
+}
+
+// update dispatches one message; Update wraps it to arm the notice timer.
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch typed := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = typed.Width, typed.Height

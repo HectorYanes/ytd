@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -1244,5 +1245,83 @@ func TestVideoTableKeepsOnlyTheContainerExtension(t *testing.T) {
 	analyzedRow(t, webm, "https://example.test/a")
 	if got := ids(webm.visible); !sameIDs(got, []string{"137", "399", "247"}) {
 		t.Errorf("mkv container rows = %v, want every video", got)
+	}
+}
+
+// TestNoticeSchedulesItsOwnExpiry pins the reported bug: a notice that arrives
+// through Update must arm the timer that clears it, and that timer's message
+// must actually clear the footer.
+func TestNoticeSchedulesItsOwnExpiry(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+
+	_, cmd := model.Update(keyMsg("x"))
+	if model.notice == "" {
+		t.Fatal("the key did not set a notice")
+	}
+	if model.noticeAt.IsZero() {
+		t.Fatal("the notice has no timestamp")
+	}
+	if cmd == nil {
+		t.Fatal("Update returned no command, so the notice never expires")
+	}
+
+	model.Update(noticeExpired{at: model.noticeAt})
+	if model.notice != "" {
+		t.Errorf("the matching expiry left the notice: %q", model.notice)
+	}
+}
+
+// TestStaleNoticeExpiryKeepsTheCurrentNotice covers the guard that lets a newer
+// notice restart the timer: an expiry armed for an older notice must be ignored.
+func TestStaleNoticeExpiryKeepsTheCurrentNotice(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+	model.Update(keyMsg("x"))
+
+	// Pretend the notice was set a minute ago, so the next notice is strictly
+	// newer no matter how coarse the clock is.
+	older := model.noticeAt.Add(-time.Minute)
+	model.noticeAt = older
+	if _, cmd := model.Update(keyMsg("c")); cmd == nil {
+		t.Fatal("the newer notice did not arm its own timer")
+	}
+
+	model.Update(noticeExpired{at: older})
+	if model.notice == "" {
+		t.Fatal("a stale expiry cleared the current notice")
+	}
+	model.Update(noticeExpired{at: model.noticeAt})
+	if model.notice != "" {
+		t.Errorf("the current expiry did not clear the notice: %q", model.notice)
+	}
+}
+
+// TestStartupNoticeSchedulesExpiry covers notices raised while New builds the
+// model (a duplicate StartURL), which never pass through Update.
+func TestStartupNoticeSchedulesExpiry(t *testing.T) {
+	model := newModel(t, Options{StartURLs: []string{"https://example.test/a", "https://example.test/a"}})
+	if model.notice == "" {
+		t.Fatal("the duplicate URL did not set a notice")
+	}
+	if len(model.initCmds) != 2 {
+		t.Fatalf("initCmds = %d, want analyze command plus notice timer", len(model.initCmds))
+	}
+}
+
+// TestUnrelatedUpdatesDoNotRescheduleTheNotice guards the fix against arming a
+// fresh tick on every progress snapshot, resize, or plain key press.
+func TestUnrelatedUpdatesDoNotRescheduleTheNotice(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+	model.Update(keyMsg("x"))
+
+	for _, msg := range []tea.Msg{
+		tea.WindowSizeMsg{Width: 90, Height: 30},
+		keyMsg("down"),
+	} {
+		if _, cmd := model.Update(msg); cmd != nil {
+			t.Errorf("%T scheduled another notice timer", msg)
+		}
 	}
 }
