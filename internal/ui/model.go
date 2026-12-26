@@ -1757,6 +1757,9 @@ func (m *Model) currentFilters() format.Filters {
 // showsTop reports whether the video/audio table has anything to draw. The
 // progressive table takes the whole area when the top one is empty.
 func (m *Model) showsTop() bool {
+	if m.stage == stageSubtitle {
+		return true
+	}
 	return len(m.visible) > 0 || len(m.muxed) == 0
 }
 
@@ -1851,7 +1854,7 @@ func (m *Model) refreshVisible() {
 	if len(m.muxed) == 0 && m.area == areaMuxed {
 		m.setArea(areaFormats)
 	}
-	if len(m.visible) == 0 && len(m.visibleSubs) == 0 && len(m.muxed) > 0 && m.area == areaFormats {
+	if m.stage != stageSubtitle && len(m.visible) == 0 && len(m.muxed) > 0 && m.area == areaFormats {
 		m.setArea(areaMuxed)
 	}
 }
