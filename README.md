@@ -113,6 +113,8 @@ ffmpeg is optional.
 | key | action |
 | --- | --- |
 | `Enter` (URL bar) | queue every URL in the bar |
+| `Enter` (queue row) | open the format explorer; on a `completado` row, open its output folder |
+| `y` | copy the path of a `completado` row |
 | `Ctrl+V` | paste the clipboard into the focused field (URL bar, filter or output folder) |
 | `↓` / `Tab` | leave the URL bar, enter the queue |
 | `↑` `↓` `k` `j` | move through the queue |

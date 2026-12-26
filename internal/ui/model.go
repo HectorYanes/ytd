@@ -1095,14 +1095,22 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 				m.focus = m.queueView[len(m.queueView)-1]
 			}
 			m.refreshDerived()
-		case "right", "enter":
+		case "right":
 			m.setArea(areaFormats)
+		case "enter":
+			if job := m.focusedJob(); job != nil && job.Status == format.Done {
+				m.openJobFolder()
+			} else {
+				m.setArea(areaFormats)
+			}
 		}
 	}
 
 	switch key {
 	case "e":
 		return m.startEdit()
+	case "y":
+		m.copyJobPath()
 	case "d":
 		return m.download()
 	case "s":

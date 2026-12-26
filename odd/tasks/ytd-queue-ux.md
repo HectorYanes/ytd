@@ -61,7 +61,7 @@ the filter query across restarts.
 | --- | --- | --- | --- | --- |
 | T1 | S1, S5 | inline | done | this slice |
 | T2 | S2, S5 | inline | done | this slice |
-| T3 | S3, S5 | inline | pending | — |
+| T3 | S3, S5 | inline | done | this slice |
 | T4 | S4, S5 | inline | pending | — |
 
 ## Log
@@ -105,3 +105,14 @@ the filter query across restarts.
   `internal/ui/reorder_test.go` (order/focus, edge no-ops, persisted
   `queue.json` order after `flushQueue`, reorder under filter); README key table
   and footer segment updated. Full checks pass. Risk: none.
+- **L6** (T3, S3): `internal/ui/row_actions.go` adds `folderOpener(goos,
+  path)` (darwin `open -R path`, windows `explorer /select,<path>`, others
+  `xdg-open <dir>`), injectable `runFolderOpener`/`writeClipboard`, and
+  `openJobFolder`/`copyJobPath` guarded by a completed row with a non-empty
+  `Path` (otherwise notify, no side effect). In the queue, `Enter` on a `Done`
+  row opens its folder; otherwise it keeps opening the explorer. `y` copies the
+  path. Failures notify and log at warn. Tests:
+  `internal/ui/row_actions_test.go` (platform table, Enter open/fallback,
+  missing path no-ops, copy success, failure notices/logs, `y` on loaded row);
+  README key table updated. Focused + full tests, `go vet ./...`, `gofmt -l .`
+  pass. Risk: none.
