@@ -75,6 +75,8 @@ func (m *Model) View() string {
 	bodyH := max(4, H-5)
 
 	filterVisible := m.filterVisible()
+	queueFilterVisible := m.queueFilterVisible()
+	m.queueView = m.queueMatches()
 
 	// The progressive table stacks under the video table only when both have
 	// rows; the extra borders and header come out of the formats area so the
@@ -86,10 +88,13 @@ func (m *Model) View() string {
 	}
 
 	// Rows spent on chrome inside the main column: both boxes' borders and
-	// column headers, plus the filter line when it is visible.
+	// column headers, plus either filter line when it is visible.
 	chrome := func() int {
 		count := 6 + extraBox // queue box (3) + formats box (3)
 		if filterVisible {
+			count++
+		}
+		if queueFilterVisible {
 			count++
 		}
 		return count
@@ -124,12 +129,17 @@ func (m *Model) View() string {
 	lines = append(lines, m.headerView())
 	lines = append(lines, m.urlBox()...)
 	m.hit.url = 2
+	m.hit.queueFilter = -1
 	bodyTop := len(lines)
 
 	main := make([]string, 0, bodyH)
+	if queueFilterVisible {
+		m.hit.queueFilter = bodyTop + len(main)
+		main = append(main, m.queueFilterView())
+	}
 	queueBody, queueWindow := m.queuePanel(queueRows)
 	queueTop := len(main)
-	main = append(main, boxLines(m.panelTitle("queue", len(m.jobs)), queueBody, m.contentWidth(), m.area == areaQueue)...)
+	main = append(main, boxLines(m.queuePanelTitle(), queueBody, m.contentWidth(), m.area == areaQueue)...)
 	m.hit.queue = panelHit{top: bodyTop + queueTop + 2, rows: queueWindow.rows, start: queueWindow.start}
 
 	if filterVisible {
@@ -212,10 +222,19 @@ func (m *Model) headerView() string {
 	}
 
 	right := " out " + m.outdir + " "
-	rw := lipgloss.Width(right)
+	fullRightWidth := lipgloss.Width(right)
+	rw := fullRightWidth
 	if leftWidth+rw+1 > m.width {
 		right = ""
 		rw = 0
+	}
+	if summary := m.aggregateProgress(); summary != "" {
+		segment := "  " + summary
+		sw := lipgloss.Width(segment)
+		if leftWidth+sw+fullRightWidth+1 <= m.width {
+			parts = append(parts, headerStyle.Render(segment))
+			leftWidth += sw
+		}
 	}
 	gap := max(1, m.width-leftWidth-rw)
 	line := strings.Join(parts, "") + headerStyle.Render(strings.Repeat(" ", gap))
@@ -370,25 +389,50 @@ func (m *Model) queuePanel(rows int) ([]string, panelHit) {
 	if rows <= 0 {
 		return body, window
 	}
+	order := m.queueView
+	focusPosition := 0
+	for position, index := range order {
+		if index == m.focus {
+			focusPosition = position
+			break
+		}
+	}
 	window.rows = rows
 	start := 0
-	if m.focus >= rows {
-		start = m.focus - rows + 1
+	if focusPosition >= rows {
+		start = focusPosition - rows + 1
 	}
 	window.start = start
 	for offset := 0; offset < rows; offset++ {
-		index := start + offset
-		if index >= len(m.jobs) {
-			if offset == 0 && len(m.jobs) == 0 {
-				body = append(body, dimStyle.Render("  (empty) paste a URL above"))
+		position := start + offset
+		if position >= len(order) {
+			if offset == 0 && len(order) == 0 {
+				message := "  (empty) paste a URL above"
+				if strings.TrimSpace(m.queueFilterInput.Value()) != "" {
+					message = "  (no rows match the queue filter)"
+				}
+				body = append(body, dimStyle.Render(message))
 			} else {
 				body = append(body, "")
 			}
 			continue
 		}
+		index := order[position]
 		body = append(body, m.queueRow(cols, m.jobs[index], index, index == m.focus))
 	}
 	return body, window
+}
+
+// queuePanelTitle shows queue · N normally and queue · matches/total while the
+// queue filter hides rows.
+func (m *Model) queuePanelTitle() string {
+	if len(m.jobs) == 0 {
+		return "queue"
+	}
+	if strings.TrimSpace(m.queueFilterInput.Value()) != "" {
+		return fmt.Sprintf("queue · %d/%d", len(m.queueView), len(m.jobs))
+	}
+	return m.panelTitle("queue", len(m.jobs))
 }
 
 func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused bool) string {
@@ -477,6 +521,25 @@ func statusCell(job format.Job, width int) string {
 // ---------------------------------------------------------------------------
 // filter
 // ---------------------------------------------------------------------------
+
+// queueFilterVisible keeps the queue filter line on screen while it is being
+// edited or while a query is applied.
+func (m *Model) queueFilterVisible() bool {
+	return m.area == areaQueueFilter || strings.TrimSpace(m.queueFilterInput.Value()) != ""
+}
+
+func (m *Model) queueFilterView() string {
+	var left string
+	if m.area == areaQueueFilter {
+		left = m.queueFilterInput.View()
+	} else if value := m.queueFilterInput.Value(); value != "" {
+		left = "/ " + value
+	} else {
+		left = dimStyle.Render("/ filter queue: title, channel, url…")
+	}
+	count := fmt.Sprintf("%d/%d", len(m.queueView), len(m.jobs))
+	return truncateANSI(" "+left+"    "+dimStyle.Render(count), m.contentWidth())
+}
 
 // filterVisible keeps the main column to queue, video+audio and muxed unless
 // the user is filtering or has a filter applied; then the query line needs to
@@ -817,8 +880,9 @@ func (m *Model) footerView() string {
 		return m.footerLine(segments, tail)
 	}
 	return m.footerLine([]string{
-		"tab pane", "↑↓ move", "enter pick", "← back", "d download", "e edit",
-		"s start", "space pausa", "x cancel", "f filter", "l log", "F2 ajustes",
+		"tab pane", "↑↓ move", "shift+↑↓ reorder", "enter pick", "← back", "d download", "e edit",
+		"s start", "space pausa", "x cancel", "f filter", "/ queue filter",
+		"l log", "F2 ajustes",
 	}, "q quit")
 }
 

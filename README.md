@@ -113,6 +113,8 @@ ffmpeg is optional.
 | key | action |
 | --- | --- |
 | `Enter` (URL bar) | queue every URL in the bar |
+| `Enter` (queue row) | open the format explorer; on a `completado` row, open its output folder |
+| `y` | copy the path of a `completado` row |
 | `Ctrl+V` | paste the clipboard into the focused field (URL bar, filter or output folder) |
 | `↓` / `Tab` | leave the URL bar, enter the queue |
 | `↑` `↓` `k` `j` | move through the queue |
@@ -125,6 +127,8 @@ ffmpeg is optional.
 | `c` | show only streams compatible with the merge container |
 | `r` | reset the choice to the recommended streams |
 | `f` | filter the explorer (`1080`, `av1`, `opus`, `muxed`…) |
+| `/` | filter the queue (title, uploader, URL, status) |
+| `Shift+↑` / `Shift+↓` | reorder the queue row to change download priority |
 | `i` / `o` / `h` / `p` | cycle kind, cycle ext, toggle HLS, only sized |
 | `l` | show or hide the log |
 | `F2` / click `Ajustes` | open the settings page |
@@ -187,6 +191,13 @@ builds (Linux), never bundled with ytd.
 - **Analysis is lazy and flat.** A URL is analyzed with `yt-dlp -J
   --flat-playlist`; a playlist becomes one row per entry and each row is
   analyzed only when you ask for it.
+- **Queue UX for long lists.** `/` filters the queue by title, uploader, URL,
+  status or error text while `f` stays the format explorer's filter.
+  `Shift+↑` / `Shift+↓` reorder the focused row and persist the new order in
+  `queue.json`. On a `completado` row, `Enter` opens its output folder and `y`
+  copies its path. While downloads run, the header summarizes the active rows
+  (`2 descargando · 40% · ETA 1:10`); when the last one finishes, the terminal
+  bell and OSC 9 fire and the result is reported in the notice and log.
 - **Your yt-dlp config wins.** `ytd` passes no `-f` unless you chose streams, so
   `~/.config/yt-dlp/config` decides. `-P home:<dir>` still overrides `--paths`,
   but ytd points it at a per-job staging directory under its own state

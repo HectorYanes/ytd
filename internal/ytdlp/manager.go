@@ -878,7 +878,15 @@ func (m *Manager) Wait() { m.wg.Wait() }
 func (m *Manager) Busy() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.running) > 0 || len(m.queued) > 0
+	if len(m.running) > 0 {
+		return true
+	}
+	for _, queued := range m.queued {
+		if queued {
+			return true
+		}
+	}
+	return false
 }
 
 // RunningCount is how many jobs hold a slot right now.
