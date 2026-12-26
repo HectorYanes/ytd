@@ -631,3 +631,25 @@ func TestSubtitleTracksFiltersByPreferredLangs(t *testing.T) {
 		t.Errorf("empty filter should keep all: %+v", got)
 	}
 }
+
+func TestSubtitleTracksIncludesAutomaticCaptionsFallback(t *testing.T) {
+	info := Info{
+		Subtitles: map[string][]SubtitleFormat{
+			"en": {{Ext: "vtt", Name: "English"}},
+		},
+		AutomaticCaptions: map[string][]SubtitleFormat{
+			"en": {{Ext: "vtt", Name: "English (auto)"}},
+			"es": {{Ext: "vtt", Name: "Spanish (auto)"}},
+		},
+	}
+	got := SubtitleTracks(info)
+	if len(got) != 2 {
+		t.Fatalf("tracks = %+v", got)
+	}
+	if got[0].Lang != "en" || got[0].Name != "English" {
+		t.Fatalf("track[0] = %+v, want manual english", got[0])
+	}
+	if got[1].Lang != "es" || got[1].Name == "" {
+		t.Fatalf("track[1] = %+v, want auto spanish", got[1])
+	}
+}

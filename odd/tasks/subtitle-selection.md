@@ -11,8 +11,9 @@ Test runner: `go test ./...` (foco por paquete), `go vet ./...`, `gofmt -l .`.
 - S3 (user): "Agrega una nueva opcion al panel de ajustes para que el usuario decida esto, que el subtitulo se baje a parte con formato srt o que se use ffmpeg para embeberlo en el video, claro, la opcion no puede mantenerse activa si ffmpeg no esta instalado, por defecto quiero q venga en descargarlo a parte pero si el usuario intenta activar la opcion de embeberlo con ffmpeg se le debe avisar q debe instalarlo y devuelves la opcion a descarga a parte"
 - S4 (issue #16): "With `Subtítulos` disabled (default), behavior stays unchanged." "The selected subtitle choice is applied consistently with the download flow."
 - S5 (issue #16): "With `Subtítulos` enabled and languages configured, the subtitle panel shows only matching subtitle tracks/languages."
+- S6 (user): "Si, perfecto, descargar subtitulos autogenerados resolveria bastante, agrega el fallback para q tambien agregue a esa lista los autogenerados"
 
-Criterios de aceptación: con subtítulos desactivado no cambia el flujo/args actual; con subtítulos activado se pueden configurar idiomas preferidos, elegir subtítulo después del audio, y descargarlo como `.srt` aparte (default) o embeberlo con ffmpeg cuando esté instalado; si ffmpeg falta y se intenta activar embeber, se avisa y vuelve a “descargar aparte”.
+Criterios de aceptación: con subtítulos desactivado no cambia el flujo/args actual; con subtítulos activado se pueden configurar idiomas preferidos, elegir subtítulo después del audio, y descargarlo como `.srt` aparte (default) o embeberlo con ffmpeg cuando esté instalado; si ffmpeg falta y se intenta activar embeber, se avisa y vuelve a “descargar aparte”. La lista incluye subtítulos manuales y, como fallback, autogenerados.
 
 ## Tasks
 
@@ -22,6 +23,7 @@ Criterios de aceptación: con subtítulos desactivado no cambia el flujo/args ac
 | T2 | S1,S3,S4 | inline | done | Ajustes: toggle subtítulos, idiomas, modo sidecar/embed con guard ffmpeg; `go test ./internal/ui -run TestSubtitleEmbedMode` |
 | T3 | S2,S5,S4 | inline | done | editor subtitle side + picker after audio, filtrado por idiomas; `go test ./internal/ui -run TestSubtitlePickerOpensAfterAudioSelectionAndFiltersLangs` |
 | T4 | S3,S4,S5 | inline | done | args yt-dlp sidecar/embed y sync config manager; `go test ./internal/ytdlp -run TestDownloadCommandIncludesSubtitle` |
+| T5 | S6,S5,S4 | inline | done | parsea automatic_captions como fallback y agrega --write-auto-subs; `go test ./internal/format ./internal/ytdlp -count=1` |
 
 ## Log
 
@@ -30,3 +32,5 @@ Criterios de aceptación: con subtítulos desactivado no cambia el flujo/args ac
 - L3 (2026-12-26, evidence): Explorer map (ses_d4cbc6314ffei7ksQlz7JI9VBw) confirmó: no hay campos/args de subtítulos hoy; settings/store/UI/editor/download paths identificados; muxer Go no embebe subs; DownloadCommand/NeutralDownloadCommand/StreamCommand centralizan args; `--no-embed-subs` está en neutralPostprocessors.
 - L4 (2026-12-26, decision): Usuario eligió modo configurable en Ajustes: sidecar `.srt` por defecto; embeber con ffmpeg opcional; si no hay ffmpeg no se puede activar embed y se revierte a sidecar con aviso.
 - L5 (2026-12-26, evidence): Implementación inline en rama `feat/subtitle-selection`. Verificación: `go vet ./...` y `go test ./... -count=1` OK (store/format/remux/ui/ytdlp).
+- L6 (2026-12-26, user): "Si, perfecto, descargar subtitulos autogenerados resolveria bastante, agrega el fallback para q tambien agregue a esa lista los autogenerados"
+- L7 (2026-12-26, evidence): Se agregaron automatic_captions como fallback en `SubtitleTracks` y `--write-auto-subs` en args. `go test ./internal/format ./internal/ytdlp -count=1` OK.

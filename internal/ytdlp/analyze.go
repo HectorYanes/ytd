@@ -111,7 +111,7 @@ func SubtitleArgs(job format.Job, cfg SubtitleConfig) []string {
 		return nil
 	}
 	lang := strings.TrimSpace(job.SubtitleLang)
-	args := []string{"--write-subs", "--sub-langs", lang, "--sub-format", "srt/best", "--convert-subs", "srt"}
+	args := []string{"--write-subs", "--write-auto-subs", "--sub-langs", lang, "--sub-format", "srt/best", "--convert-subs", "srt"}
 	if cfg.Mode == "embed" {
 		args = append(args, "--embed-subs")
 	}

@@ -197,11 +197,12 @@ type Info struct {
 	WebpageURL string  `json:"webpage_url"`
 	// URL and Availability appear on flat playlist entries: URL is the video
 	// page address and Availability flags private or premium entries.
-	URL          string                      `json:"url"`
-	Availability string                      `json:"availability"`
-	Entries      []Info                      `json:"entries"`
-	Formats      []rawFormat                 `json:"formats"`
-	Subtitles    map[string][]SubtitleFormat `json:"subtitles"`
+	URL               string                      `json:"url"`
+	Availability      string                      `json:"availability"`
+	Entries           []Info                      `json:"entries"`
+	Formats           []rawFormat                 `json:"formats"`
+	Subtitles         map[string][]SubtitleFormat `json:"subtitles"`
+	AutomaticCaptions map[string][]SubtitleFormat `json:"automatic_captions"`
 }
 
 func jsonString(value any) string {
@@ -273,27 +274,49 @@ func UnmarshalInfo(payload []byte) (Info, []Fmt, error) {
 	return info, ParseFormats(info), nil
 }
 
-// SubtitleTracks returns manual subtitle tracks in stable language order.
+// SubtitleTracks returns manual subtitle tracks in stable language order,
+// with automatic captions as fallback for languages not present manually.
 func SubtitleTracks(info Info) []SubtitleTrack {
-	if len(info.Subtitles) == 0 {
-		return nil
-	}
-	langs := make([]string, 0, len(info.Subtitles))
+	langs := map[string]bool{}
 	for lang := range info.Subtitles {
 		lang = strings.TrimSpace(lang)
-		if lang == "" {
-			continue
+		if lang != "" {
+			langs[lang] = true
 		}
-		langs = append(langs, lang)
 	}
-	sort.Strings(langs)
-	out := make([]SubtitleTrack, 0, len(langs))
-	for _, lang := range langs {
+	for lang := range info.AutomaticCaptions {
+		lang = strings.TrimSpace(lang)
+		if lang != "" {
+			langs[lang] = true
+		}
+	}
+	if len(langs) == 0 {
+		return nil
+	}
+	ordered := make([]string, 0, len(langs))
+	for lang := range langs {
+		ordered = append(ordered, lang)
+	}
+	sort.Strings(ordered)
+	out := make([]SubtitleTrack, 0, len(ordered))
+	for _, lang := range ordered {
 		name := lang
-		for _, item := range info.Subtitles[lang] {
-			if strings.TrimSpace(item.Name) != "" {
-				name = item.Name
-				break
+		if items, ok := info.Subtitles[lang]; ok && len(items) > 0 {
+			for _, item := range items {
+				if strings.TrimSpace(item.Name) != "" {
+					name = item.Name
+					break
+				}
+			}
+		} else if items, ok := info.AutomaticCaptions[lang]; ok && len(items) > 0 {
+			for _, item := range items {
+				if strings.TrimSpace(item.Name) != "" {
+					name = item.Name
+					break
+				}
+			}
+			if !strings.Contains(strings.ToLower(name), "auto") {
+				name = name + " (auto)"
 			}
 		}
 		out = append(out, SubtitleTrack{Lang: lang, Name: name})
