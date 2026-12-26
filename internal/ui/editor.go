@@ -139,8 +139,10 @@ func (m *Model) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		m.editor = nil
 	case "tab":
 		ed.side = (ed.side + 1) % ed.sideCount()
+		m.warnIfSubtitleSideEmpty(ed)
 	case "shift+tab":
 		ed.side = (ed.side + ed.sideCount() - 1) % ed.sideCount()
+		m.warnIfSubtitleSideEmpty(ed)
 	case "i", " ":
 		ed.showBad = !ed.showBad
 		ed.rebuild()
@@ -150,6 +152,19 @@ func (m *Model) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		ed.move(1)
 	}
 	return nil
+}
+
+func (m *Model) warnIfSubtitleSideEmpty(ed *editor) {
+	if ed == nil || ed.side != editorSideSubtitle || !ed.subtitlesOn {
+		return
+	}
+	if len(ed.subs) <= 1 {
+		if strings.TrimSpace(m.subtitleLangs) != "" && len(ed.job.Subtitles) > 0 {
+			m.notify("No hay subtítulos disponibles en los idiomas configurados.")
+		} else {
+			m.notify("Este video no tiene subtítulos disponibles.")
+		}
+	}
 }
 
 func (ed *editor) sideCount() int {

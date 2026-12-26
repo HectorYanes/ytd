@@ -149,11 +149,11 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 	case "up", "k", "shift+tab":
 		m.settings.row = max(0, m.settings.row-1)
 	case "down", "j", "tab":
-		m.settings.row = min(settingsRowCount-1, m.settings.row+1)
+		m.settings.row = min(m.settingsMaxRow(), m.settings.row+1)
 	case "home", "g":
 		m.settings.row = 0
 	case "end", "G":
-		m.settings.row = settingsRowCount - 1
+		m.settings.row = m.settingsMaxRow()
 	case "d":
 		if m.settings.row == settingsRowPlugins {
 			m.removeFFmpeg()
@@ -169,9 +169,13 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 		case settingsRowSubtitles:
 			m.toggleSubtitlesEnabled()
 		case settingsRowSubtitleLangs:
-			m.startSubtitleLangsEdit()
+			if m.subtitlesEnabled {
+				m.startSubtitleLangsEdit()
+			}
 		case settingsRowSubtitleMode:
-			m.toggleSubtitleMode()
+			if m.subtitlesEnabled {
+				m.toggleSubtitleMode()
+			}
 		}
 	}
 	return nil
@@ -320,8 +324,32 @@ func (m *Model) syncSubtitleConfig() {
 	m.manager.SetSubtitleConfig(ytdlp.SubtitleConfig{Enabled: m.subtitlesEnabled, Mode: m.subtitleMode})
 }
 
+func (m *Model) settingsMaxRow() int {
+	if m.subtitlesEnabled {
+		return settingsRowSubtitleMode
+	}
+	return settingsRowSubtitles
+}
+
+func (m *Model) clampSettingsRow() {
+	maxRow := m.settingsMaxRow()
+	if m.settings.row > maxRow {
+		m.settings.row = maxRow
+	}
+	if m.settings.row < 0 {
+		m.settings.row = 0
+	}
+}
+
 func (m *Model) toggleSubtitlesEnabled() {
 	m.subtitlesEnabled = !m.subtitlesEnabled
+	if !m.subtitlesEnabled {
+		if m.settings.mode == settingsEditSubtitleLangs {
+			m.settings.subtitleLangsInput.Blur()
+			m.settings.mode = settingsBrowse
+		}
+		m.clampSettingsRow()
+	}
 	m.saveSettings()
 	m.syncSubtitleConfig()
 	if m.subtitlesEnabled {
@@ -592,23 +620,25 @@ func (m *Model) settingsPanel(rows int) []string {
 	add("    " + accentStyle.Render(subValue))
 	add(dimStyle.Render("    Enter alterna"))
 
-	add("")
-	add(mark(settingsRowSubtitleLangs) + titleStyle.Render("idiomas de subtítulos"))
-	if m.settings.mode == settingsEditSubtitleLangs {
-		add("    " + m.settings.subtitleLangsInput.View())
-	} else {
-		langs := m.subtitleLangs
-		if langs == "" {
-			langs = "(todos los disponibles)"
+	if m.subtitlesEnabled {
+		add("")
+		add(mark(settingsRowSubtitleLangs) + titleStyle.Render("idiomas de subtítulos"))
+		if m.settings.mode == settingsEditSubtitleLangs {
+			add("    " + m.settings.subtitleLangsInput.View())
+		} else {
+			langs := m.subtitleLangs
+			if langs == "" {
+				langs = "(todos los disponibles)"
+			}
+			add("    " + accentStyle.Render(langs))
 		}
-		add("    " + accentStyle.Render(langs))
-	}
-	add(dimStyle.Render("    Enter editar (ej: es,en,pt)"))
+		add(dimStyle.Render("    Enter editar (ej: es,en,pt)"))
 
-	add("")
-	add(mark(settingsRowSubtitleMode) + titleStyle.Render("modo de subtítulos"))
-	add("    " + accentStyle.Render(m.subtitleModeLabel()))
-	add(dimStyle.Render("    Enter alterna (embeber requiere ffmpeg)"))
+		add("")
+		add(mark(settingsRowSubtitleMode) + titleStyle.Render("modo de subtítulos"))
+		add("    " + accentStyle.Render(m.subtitleModeLabel()))
+		add(dimStyle.Render("    Enter alterna (embeber requiere ffmpeg)"))
+	}
 
 	add("")
 	add(dimStyle.Render("  yt-dlp   " + m.ytdlpOrigin))

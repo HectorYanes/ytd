@@ -224,6 +224,7 @@ func TestSubtitleEmbedModeRequiresFFmpeg(t *testing.T) {
 	// no ffmpeg available in test model by default
 	model.ffmpeg = ""
 	model.subtitleMode = store.SubtitleModeSidecar
+	model.subtitlesEnabled = true
 
 	press(model, "f2") // settings
 	// move to subtitle mode row (outdir,cookies,plugins,subtitles,langs,mode)
@@ -249,6 +250,7 @@ func TestSubtitleEmbedModeCanBeEnabledWhenFFmpegPresent(t *testing.T) {
 	model := newModel(t, Options{SettingsPath: settingsPath})
 	model.ffmpeg = "/usr/bin/ffmpeg"
 	model.subtitleMode = store.SubtitleModeSidecar
+	model.subtitlesEnabled = true
 
 	press(model, "f2")
 	for i := 0; i < settingsRowSubtitleMode; i++ {
@@ -262,5 +264,65 @@ func TestSubtitleEmbedModeCanBeEnabledWhenFFmpegPresent(t *testing.T) {
 	saved, _ := store.LoadSettings(settingsPath)
 	if saved.SubtitleMode != store.SubtitleModeEmbed {
 		t.Fatalf("saved subtitle mode = %q, want embed", saved.SubtitleMode)
+	}
+}
+
+func TestSubtitleRowsHiddenWhenSubtitlesDisabled(t *testing.T) {
+	model := newModel(t, Options{})
+	model.subtitlesEnabled = false
+	press(model, "f2")
+
+	view := model.View()
+	if strings.Contains(view, "idiomas de subtítulos") {
+		t.Fatalf("disabled subtitles should hide language row:\n%s", view)
+	}
+	if strings.Contains(view, "modo de subtítulos") {
+		t.Fatalf("disabled subtitles should hide mode row:\n%s", view)
+	}
+	if !strings.Contains(view, "subtítulos") {
+		t.Fatalf("subtitles toggle row should still be visible:\n%s", view)
+	}
+}
+
+func TestSubtitleRowsShownWhenSubtitlesEnabled(t *testing.T) {
+	model := newModel(t, Options{})
+	model.subtitlesEnabled = true
+	press(model, "f2")
+
+	view := model.View()
+	if !strings.Contains(view, "idiomas de subtítulos") {
+		t.Fatalf("enabled subtitles should show language row:\n%s", view)
+	}
+	if !strings.Contains(view, "modo de subtítulos") {
+		t.Fatalf("enabled subtitles should show mode row:\n%s", view)
+	}
+}
+
+func TestSubtitleRowsNotReachableWhenDisabled(t *testing.T) {
+	model := newModel(t, Options{})
+	model.subtitlesEnabled = false
+	press(model, "f2")
+	for i := 0; i < 10; i++ {
+		press(model, "down")
+	}
+	if model.settings.row != settingsRowSubtitles {
+		t.Fatalf("cursor row = %d, want subtitles row %d when disabled", model.settings.row, settingsRowSubtitles)
+	}
+	press(model, "end")
+	if model.settings.row != settingsRowSubtitles {
+		t.Fatalf("end row = %d, want %d", model.settings.row, settingsRowSubtitles)
+	}
+}
+
+func TestDisablingSubtitlesClampsCursorOffHiddenRows(t *testing.T) {
+	model := newModel(t, Options{})
+	model.subtitlesEnabled = true
+	model.settings.row = settingsRowSubtitleMode
+	model.toggleSubtitlesEnabled() // disables
+	if model.subtitlesEnabled {
+		t.Fatal("expected subtitles disabled")
+	}
+	if model.settings.row != settingsRowSubtitles {
+		t.Fatalf("clamped row = %d, want %d", model.settings.row, settingsRowSubtitles)
 	}
 }

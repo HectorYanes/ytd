@@ -1875,3 +1875,89 @@ func TestSubtitlePickerOpensAfterAudioSelectionAndFiltersLangs(t *testing.T) {
 		t.Fatalf("subtitle lang = %q, want en", model.jobs[0].SubtitleLang)
 	}
 }
+
+func TestSubtitlePickerWarnsWhenNoSubtitlesAvailable(t *testing.T) {
+	model := newModel(t, Options{MergeFormat: "mp4"})
+	model.subtitlesEnabled = true
+	result := fixtureResult("A video")
+	// no subtitles in result
+	analyzedRowWith(t, model, "https://example.test/a", result)
+	press(model, "right")
+	model.fmtCursor = indexOfFormat(model.visible, "137")
+	press(model, "enter") // pick video
+	model.fmtCursor = indexOfFormat(model.visible, "140")
+	press(model, "enter") // pick audio -> should warn, not open picker
+
+	if model.editor != nil {
+		t.Fatalf("expected no subtitle editor when there are no subtitles, got side %d", model.editor.side)
+	}
+	if !strings.Contains(strings.ToLower(model.notice), "subt") {
+		t.Fatalf("notice = %q, want subtitle warning", model.notice)
+	}
+}
+
+func TestSubtitlePickerWarnsWhenNoSubtitlesMatchFilter(t *testing.T) {
+	model := newModel(t, Options{MergeFormat: "mp4"})
+	model.subtitlesEnabled = true
+	model.subtitleLangs = "es"
+	result := fixtureResult("A video")
+	result.Info.Subtitles = map[string][]format.SubtitleFormat{
+		"en": {{Ext: "vtt", Name: "English"}},
+		"fr": {{Ext: "vtt", Name: "Français"}},
+	}
+	analyzedRowWith(t, model, "https://example.test/a", result)
+	press(model, "right")
+	model.fmtCursor = indexOfFormat(model.visible, "137")
+	press(model, "enter")
+	model.fmtCursor = indexOfFormat(model.visible, "140")
+	press(model, "enter")
+
+	if model.editor != nil {
+		t.Fatalf("expected no subtitle editor when filter matches no subtitles")
+	}
+	if !strings.Contains(strings.ToLower(model.notice), "subt") {
+		t.Fatalf("notice = %q, want subtitle warning", model.notice)
+	}
+}
+
+func TestSubtitlePickerUnchangedWhenSubtitlesDisabled(t *testing.T) {
+	model := newModel(t, Options{MergeFormat: "mp4"})
+	model.subtitlesEnabled = false
+	result := fixtureResult("A video")
+	// no subtitles; but subtitles disabled so no warning
+	analyzedRowWith(t, model, "https://example.test/a", result)
+	press(model, "right")
+	model.fmtCursor = indexOfFormat(model.visible, "137")
+	press(model, "enter")
+	model.fmtCursor = indexOfFormat(model.visible, "140")
+	press(model, "enter")
+
+	if model.editor != nil {
+		t.Fatal("expected no editor when subtitles disabled")
+	}
+	if strings.Contains(strings.ToLower(model.notice), "no hay subt") {
+		t.Fatalf("unexpected subtitle warning when disabled: %q", model.notice)
+	}
+}
+
+func TestEditorWarnsWhenTabbingToEmptySubtitleSide(t *testing.T) {
+	model := newModel(t, Options{MergeFormat: "mp4"})
+	model.subtitlesEnabled = true
+	result := fixtureResult("A video")
+	// no subtitles available
+	analyzedRowWith(t, model, "https://example.test/a", result)
+
+	model.startEdit()
+	if model.editor == nil {
+		t.Fatal("expected editor to open")
+	}
+	press(model, "tab") // audio
+	press(model, "tab") // subtitle side
+
+	if model.editor.side != editorSideSubtitle {
+		t.Fatalf("editor side = %d, want subtitle side", model.editor.side)
+	}
+	if !strings.Contains(strings.ToLower(model.notice), "subt") {
+		t.Fatalf("notice = %q, want subtitle warning", model.notice)
+	}
+}

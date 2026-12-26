@@ -1320,9 +1320,24 @@ func (m *Model) startEdit() tea.Cmd {
 	return nil
 }
 
+func (m *Model) availableSubtitleTracks(job *format.Job) []format.SubtitleTrack {
+	if job == nil {
+		return nil
+	}
+	return format.FilterSubtitleTracks(job.Subtitles, m.subtitleLangs)
+}
+
 func (m *Model) openSubtitlePicker(uid int) {
 	job := m.jobByUID(uid)
 	if job == nil || !job.Analyzed() || !m.subtitlesEnabled {
+		return
+	}
+	if len(m.availableSubtitleTracks(job)) == 0 {
+		if strings.TrimSpace(m.subtitleLangs) != "" && len(job.Subtitles) > 0 {
+			m.notify("No hay subtítulos disponibles en los idiomas configurados.")
+		} else {
+			m.notify("Este video no tiene subtítulos disponibles.")
+		}
 		return
 	}
 	m.editor = newEditor(*job, m.mergeFormat, m.subtitlesEnabled, m.subtitleLangs)
