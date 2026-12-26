@@ -62,6 +62,7 @@ const (
 	areaFormats
 	areaMuxed
 	areaFilter
+	areaQueueFilter
 )
 
 // stage is what the top explorer table lists: the video streams, or the audio
@@ -104,11 +105,12 @@ func (p panelHit) insideLoose(y int) bool {
 
 // hitRegions is where the widgets ended up on the last render.
 type hitRegions struct {
-	queue   panelHit
-	formats panelHit
-	muxed   panelHit
-	url     int
-	filter  int
+	queue       panelHit
+	formats     panelHit
+	muxed       panelHit
+	url         int
+	filter      int
+	queueFilter int
 	// tabs holds the clickable x range of each top-level tab on the header
 	// line: [page][0] is the first column, [page][1] the one past the end.
 	tabs [2][2]int
@@ -134,14 +136,18 @@ type Model struct {
 	jobs  []format.Job
 	focus int
 
-	urlInput    textinput.Model
-	filterInput textinput.Model
-	area        area
-	contIdx     int
-	onlySize    bool
-	hideHLS     bool
-	compatOnly  bool
-	showLog     bool
+	urlInput         textinput.Model
+	filterInput      textinput.Model
+	queueFilterInput textinput.Model
+	// queueView maps displayed queue rows to job indexes after the queue
+	// filter: it is every index when the filter is empty.
+	queueView  []int
+	area       area
+	contIdx    int
+	onlySize   bool
+	hideHLS    bool
+	compatOnly bool
+	showLog    bool
 
 	// visible is the top explorer table: the video streams, or the audio streams
 	// compatible with the video already chosen. muxed is the second table, shown
@@ -233,32 +239,37 @@ func New(options Options) *Model {
 	filterInput := textinput.New()
 	filterInput.Placeholder = "filter: 1080, av1, opus, muxed…"
 	filterInput.Prompt = "/ "
+	queueFilterInput := textinput.New()
+	queueFilterInput.Placeholder = "filter queue: title, channel, url…"
+	queueFilterInput.Prompt = "/ "
+	queueFilterInput.CharLimit = 0
 
 	ffmpegRes := ytdlp.ResolveFFmpeg()
 
 	m := &Model{
-		outdir:         outdir,
-		mergeFormat:    mergeFormat,
-		maxConcurrent:  options.MaxConcurrent,
-		ffmpeg:         ffmpegRes.Path,
-		ffmpegOrigin:   ffmpegRes.Origin,
-		nativeMerge:    ytdlp.NativeMergeEnabled(),
-		ytdlpOrigin:    "",
-		jsRuntime:      ytdlp.DenoRuntime(ytdlp.RuntimeDirs()),
-		width:          100,
-		height:         32,
-		urlInput:       urlInput,
-		filterInput:    filterInput,
-		showLog:        true,
-		hideHLS:        false,
-		updates:        make(chan format.Job, 256),
-		logs:           make(chan managerLog, 256),
-		installLogs:    make(chan string, 64),
-		pending:        map[int]bool{},
-		settingsPath:   settingsPath,
-		cookiesBrowser: saved.CookiesBrowser,
-		detectBrowsers: detectBrowsers,
-		settings:       newSettingsState(outdir),
+		outdir:           outdir,
+		mergeFormat:      mergeFormat,
+		maxConcurrent:    options.MaxConcurrent,
+		ffmpeg:           ffmpegRes.Path,
+		ffmpegOrigin:     ffmpegRes.Origin,
+		nativeMerge:      ytdlp.NativeMergeEnabled(),
+		ytdlpOrigin:      "",
+		jsRuntime:        ytdlp.DenoRuntime(ytdlp.RuntimeDirs()),
+		width:            100,
+		height:           32,
+		urlInput:         urlInput,
+		filterInput:      filterInput,
+		queueFilterInput: queueFilterInput,
+		showLog:          true,
+		hideHLS:          false,
+		updates:          make(chan format.Job, 256),
+		logs:             make(chan managerLog, 256),
+		installLogs:      make(chan string, 64),
+		pending:          map[int]bool{},
+		settingsPath:     settingsPath,
+		cookiesBrowser:   saved.CookiesBrowser,
+		detectBrowsers:   detectBrowsers,
+		settings:         newSettingsState(outdir),
 	}
 	if options.Analyze == nil {
 		// Read the browser on every call: the settings page can change it while
@@ -667,6 +678,9 @@ func (m *Model) expandPlaylist(job *format.Job, info format.Info) []tea.Cmd {
 	}
 	index := m.indexOf(job.UID)
 	m.jobs = append(m.jobs[:index], m.jobs[index+1:]...)
+	if strings.TrimSpace(m.queueFilterInput.Value()) != "" {
+		m.queueFilterInput.SetValue("")
+	}
 
 	var added []format.Job
 	var cmds []tea.Cmd
@@ -800,6 +814,24 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		m.filterInput, cmd = m.filterInput.Update(msg)
 		m.refreshVisible()
 		return cmd
+	case areaQueueFilter:
+		switch msg.String() {
+		case "ctrl+v":
+			return pasteClipboardCmd()
+		case "esc", "enter", "up", "down":
+			m.setArea(areaQueue)
+			return nil
+		case "tab":
+			m.setArea(areaQueue)
+			return m.cycleArea(true)
+		case "shift+tab":
+			m.setArea(areaQueue)
+			return m.cycleArea(false)
+		}
+		var cmd tea.Cmd
+		m.queueFilterInput, cmd = m.queueFilterInput.Update(msg)
+		m.refreshDerived()
+		return cmd
 	}
 	return m.handleBodyKey(msg)
 }
@@ -833,10 +865,16 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	switch {
 	case m.hit.url > 0 && msg.Y == m.hit.url:
 		m.setArea(areaURL)
+	case m.hit.queueFilter >= 0 && msg.Y == m.hit.queueFilter:
+		m.setArea(areaQueueFilter)
 	case m.hit.filter >= 0 && msg.Y == m.hit.filter:
 		m.setArea(areaFilter)
 	case m.hit.queue.inside(msg.Y):
-		if index, ok := m.hit.queue.rowAt(msg.Y); ok && index >= 0 && index < len(m.jobs) {
+		if position, ok := m.hit.queue.rowAt(msg.Y); ok && position >= 0 && position < len(m.queueView) {
+			index := m.queueView[position]
+			if index < 0 || index >= len(m.jobs) {
+				break
+			}
 			if m.focus != index {
 				m.focus = index
 				m.fmtCursor = 0
@@ -884,13 +922,20 @@ func (m *Model) setArea(target area) {
 	switch target {
 	case areaURL:
 		m.filterInput.Blur()
+		m.queueFilterInput.Blur()
 		m.urlInput.Focus()
 	case areaFilter:
 		m.urlInput.Blur()
+		m.queueFilterInput.Blur()
 		m.filterInput.Focus()
+	case areaQueueFilter:
+		m.urlInput.Blur()
+		m.filterInput.Blur()
+		m.queueFilterInput.Focus()
 	default:
 		m.urlInput.Blur()
 		m.filterInput.Blur()
+		m.queueFilterInput.Blur()
 	}
 }
 
@@ -935,9 +980,12 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 		return m.cycleArea(true)
 	case "shift+tab":
 		return m.cycleArea(false)
-	case "f", "/":
+	case "f":
 		m.setArea(areaFilter)
 		return m.filterInput.Focus()
+	case "/":
+		m.setArea(areaQueueFilter)
+		return m.queueFilterInput.Focus()
 	}
 
 	switch m.area {
@@ -1034,11 +1082,13 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 		case "pgdown":
 			m.moveFocus(6)
 		case "home", "g":
-			m.focus = 0
+			if len(m.queueView) > 0 {
+				m.focus = m.queueView[0]
+			}
 			m.refreshDerived()
 		case "end", "G":
-			if len(m.jobs) > 0 {
-				m.focus = len(m.jobs) - 1
+			if len(m.queueView) > 0 {
+				m.focus = m.queueView[len(m.queueView)-1]
 			}
 			m.refreshDerived()
 		case "right", "enter":
@@ -1107,7 +1157,18 @@ func (m *Model) moveFocus(delta int) {
 	if len(m.jobs) == 0 {
 		return
 	}
-	m.focus = clamp(m.focus+delta, 0, len(m.jobs)-1)
+	if len(m.queueView) == 0 {
+		return
+	}
+	position := 0
+	for index, jobIndex := range m.queueView {
+		if jobIndex == m.focus {
+			position = index
+			break
+		}
+	}
+	position = clamp(position+delta, 0, len(m.queueView)-1)
+	m.focus = m.queueView[position]
 	m.fmtCursor = 0
 	m.refreshDerived()
 }
@@ -1129,6 +1190,11 @@ func (m *Model) addURL(url string) []tea.Cmd {
 	if m.hasURL(url) {
 		m.notify("That URL is already in the queue.")
 		return nil
+	}
+	// A new URL is the user's next action: never leave it hidden behind a
+	// filter they typed earlier.
+	if strings.TrimSpace(m.queueFilterInput.Value()) != "" {
+		m.queueFilterInput.SetValue("")
 	}
 	job := format.NewJob(m.nextUID(), url)
 	m.jobs = append(m.jobs, *job)
@@ -1168,6 +1234,9 @@ func (m *Model) jobByUID(uid int) *format.Job {
 
 func (m *Model) focusedJob() *format.Job {
 	if len(m.jobs) == 0 || m.focus < 0 || m.focus >= len(m.jobs) {
+		return nil
+	}
+	if strings.TrimSpace(m.queueFilterInput.Value()) != "" && !containsInt(m.queueView, m.focus) {
 		return nil
 	}
 	return &m.jobs[m.focus]
@@ -1458,8 +1527,58 @@ func indexOfFormat(rows []format.Fmt, id string) int {
 // ---------------------------------------------------------------------------
 
 func (m *Model) refreshDerived() {
+	m.queueView = m.queueMatches()
 	m.focus = clampFocus(m.focus, m.jobs)
+	if len(m.queueView) > 0 && !containsInt(m.queueView, m.focus) {
+		m.focus = nearestQueueIndex(m.queueView, m.focus)
+	}
 	m.refreshVisible()
+}
+
+// queueMatches lists the job indexes the queue filter lets through, in queue
+// order. An empty filter keeps every row.
+func (m *Model) queueMatches() []int {
+	indexes := make([]int, 0, len(m.jobs))
+	query := strings.ToLower(strings.TrimSpace(m.queueFilterInput.Value()))
+	for index, job := range m.jobs {
+		if query == "" || jobMatchesQueueQuery(job, query) {
+			indexes = append(indexes, index)
+		}
+	}
+	return indexes
+}
+
+func jobMatchesQueueQuery(job format.Job, query string) bool {
+	fields := []string{job.Title, job.Uploader, job.URL, string(job.Status), job.Error}
+	return strings.Contains(strings.ToLower(strings.Join(fields, "\n")), query)
+}
+
+func nearestQueueIndex(order []int, focus int) int {
+	best := order[0]
+	bestDistance := absInt(best - focus)
+	for _, index := range order[1:] {
+		distance := absInt(index - focus)
+		if distance < bestDistance {
+			best, bestDistance = index, distance
+		}
+	}
+	return best
+}
+
+func containsInt(list []int, value int) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+func absInt(value int) int {
+	if value < 0 {
+		return -value
+	}
+	return value
 }
 
 func (m *Model) currentFilters() format.Filters {

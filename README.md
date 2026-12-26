@@ -125,6 +125,7 @@ ffmpeg is optional.
 | `c` | show only streams compatible with the merge container |
 | `r` | reset the choice to the recommended streams |
 | `f` | filter the explorer (`1080`, `av1`, `opus`, `muxed`…) |
+| `/` | filter the queue (title, uploader, URL, status) |
 | `i` / `o` / `h` / `p` | cycle kind, cycle ext, toggle HLS, only sized |
 | `l` | show or hide the log |
 | `F2` / click `Ajustes` | open the settings page |
