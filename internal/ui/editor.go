@@ -11,18 +11,28 @@ import (
 
 // editor is the modal that picks the video and audio streams for one row.
 type editor struct {
-	job       format.Job
-	merge     string
-	video     []format.Fmt
-	audio     []format.Fmt // index 0 is "— none —"
-	videoSel  int
-	audioSel  int
-	showBad   bool
-	audioSide bool
+	job           format.Job
+	merge         string
+	video         []format.Fmt
+	audio         []format.Fmt           // index 0 is "— none —"
+	subs          []format.SubtitleTrack // index 0 is "— none —"
+	videoSel      int
+	audioSel      int
+	subtitleSel   int
+	showBad       bool
+	side          int // 0 video, 1 audio, 2 subtitles
+	subtitlesOn   bool
+	subtitleLangs string
 }
 
-func newEditor(job format.Job, merge string) *editor {
-	ed := &editor{job: job, merge: merge}
+const (
+	editorSideVideo = iota
+	editorSideAudio
+	editorSideSubtitle
+)
+
+func newEditor(job format.Job, merge string, subtitlesOn bool, subtitleLangs string) *editor {
+	ed := &editor{job: job, merge: merge, subtitlesOn: subtitlesOn, subtitleLangs: subtitleLangs}
 	ed.rebuild()
 
 	ed.videoSel = 0
@@ -39,12 +49,20 @@ func newEditor(job format.Job, merge string) *editor {
 			break
 		}
 	}
+	ed.subtitleSel = 0
+	for index := 1; index < len(ed.subs); index++ {
+		if ed.subs[index].Lang == job.SubtitleLang {
+			ed.subtitleSel = index
+			break
+		}
+	}
 	return ed
 }
 
 func (ed *editor) rebuild() {
 	ed.video = ed.video[:0]
 	ed.audio = []format.Fmt{{ID: ""}}
+	ed.subs = []format.SubtitleTrack{{Lang: "", Name: "— ninguno —"}}
 	for _, candidate := range ed.job.Formats {
 		if !candidate.Available {
 			continue
@@ -61,11 +79,22 @@ func (ed *editor) rebuild() {
 			}
 		}
 	}
+	if ed.subtitlesOn {
+		for _, track := range format.FilterSubtitleTracks(ed.job.Subtitles, ed.subtitleLangs) {
+			ed.subs = append(ed.subs, track)
+		}
+	}
 	if ed.videoSel >= len(ed.video) {
 		ed.videoSel = max(0, len(ed.video)-1)
 	}
 	if ed.audioSel >= len(ed.audio) {
 		ed.audioSel = max(0, len(ed.audio)-1)
+	}
+	if ed.subtitleSel >= len(ed.subs) {
+		ed.subtitleSel = max(0, len(ed.subs)-1)
+	}
+	if !ed.subtitlesOn && ed.side == editorSideSubtitle {
+		ed.side = editorSideAudio
 	}
 }
 
@@ -81,6 +110,13 @@ func (ed *editor) selectedAudio() *format.Fmt {
 		return &ed.audio[ed.audioSel]
 	}
 	return nil
+}
+
+func (ed *editor) selectedSubtitle() string {
+	if ed.subtitleSel > 0 && ed.subtitleSel < len(ed.subs) {
+		return ed.subs[ed.subtitleSel].Lang
+	}
+	return ""
 }
 
 func (ed *editor) label(candidate format.Fmt) string {
@@ -102,26 +138,36 @@ func (m *Model) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		m.applyEditor()
 		m.editor = nil
 	case "tab":
-		ed.audioSide = !ed.audioSide
+		ed.side = (ed.side + 1) % ed.sideCount()
 	case "shift+tab":
-		ed.audioSide = !ed.audioSide
+		ed.side = (ed.side + ed.sideCount() - 1) % ed.sideCount()
 	case "i", " ":
 		ed.showBad = !ed.showBad
 		ed.rebuild()
 	case "up", "k":
-		if ed.audioSide {
-			ed.audioSel = clamp(ed.audioSel-1, 0, len(ed.audio)-1)
-		} else {
-			ed.videoSel = clamp(ed.videoSel-1, 0, len(ed.video)-1)
-		}
+		ed.move(-1)
 	case "down", "j":
-		if ed.audioSide {
-			ed.audioSel = clamp(ed.audioSel+1, 0, len(ed.audio)-1)
-		} else {
-			ed.videoSel = clamp(ed.videoSel+1, 0, len(ed.video)-1)
-		}
+		ed.move(1)
 	}
 	return nil
+}
+
+func (ed *editor) sideCount() int {
+	if ed.subtitlesOn {
+		return 3
+	}
+	return 2
+}
+
+func (ed *editor) move(delta int) {
+	switch ed.side {
+	case editorSideAudio:
+		ed.audioSel = clamp(ed.audioSel+delta, 0, len(ed.audio)-1)
+	case editorSideSubtitle:
+		ed.subtitleSel = clamp(ed.subtitleSel+delta, 0, len(ed.subs)-1)
+	default:
+		ed.videoSel = clamp(ed.videoSel+delta, 0, len(ed.video)-1)
+	}
 }
 
 func (m *Model) applyEditor() {
@@ -141,7 +187,11 @@ func (m *Model) applyEditor() {
 	if video := job.Find(nextVideoID); video != nil && video.Kind == format.Muxed {
 		nextAudioID = ""
 	}
-	if nextVideoID == job.VideoID && nextAudioID == job.AudioID {
+	nextSubtitle := job.SubtitleLang
+	if ed.subtitlesOn {
+		nextSubtitle = ed.selectedSubtitle()
+	}
+	if nextVideoID == job.VideoID && nextAudioID == job.AudioID && nextSubtitle == job.SubtitleLang {
 		m.refreshDerived()
 		return
 	}
@@ -150,6 +200,7 @@ func (m *Model) applyEditor() {
 	wasPaused := job.Status == format.Paused
 	job.VideoID = nextVideoID
 	job.AudioID = nextAudioID
+	job.SubtitleLang = nextSubtitle
 	if hadDownload {
 		job.Status = format.Loaded
 		job.Percent = 0
@@ -198,7 +249,7 @@ func (m *Model) editorView() string {
 			header = accentStyle.Render(name)
 		}
 		out := []string{header}
-		limit := 10
+		limit := 8
 		start := 0
 		if cursor > limit-3 {
 			start = cursor - limit + 3
@@ -215,9 +266,40 @@ func (m *Model) editorView() string {
 		}
 		return out
 	}
-	lines = append(lines, side("video", ed.video, ed.videoSel, !ed.audioSide)...)
+	subSide := func(name string, options []format.SubtitleTrack, cursor int, active bool) []string {
+		header := name
+		if active {
+			header = accentStyle.Render(name)
+		}
+		out := []string{header}
+		limit := 6
+		start := 0
+		if cursor > limit-3 {
+			start = cursor - limit + 3
+		}
+		for index := start; index < len(options) && index < start+limit; index++ {
+			label := options[index].Name
+			if options[index].Lang != "" {
+				label = options[index].Lang + " · " + options[index].Name
+			}
+			line := "  " + truncate(label, width-4)
+			if index == cursor {
+				line = selectedStyle.Render("› " + truncate(label, width-4))
+			}
+			out = append(out, line)
+		}
+		if len(options) == 0 {
+			out = append(out, dimStyle.Render("  (none)"))
+		}
+		return out
+	}
+	lines = append(lines, side("video", ed.video, ed.videoSel, ed.side == editorSideVideo)...)
 	lines = append(lines, "")
-	lines = append(lines, side("audio", ed.audio, ed.audioSel, ed.audioSide)...)
+	lines = append(lines, side("audio", ed.audio, ed.audioSel, ed.side == editorSideAudio)...)
+	if ed.subtitlesOn {
+		lines = append(lines, "")
+		lines = append(lines, subSide("subtítulos", ed.subs, ed.subtitleSel, ed.side == editorSideSubtitle)...)
+	}
 
 	note := dimStyle.Render("compatible with the merge container")
 	for _, candidate := range []*format.Fmt{ed.selectedVideo(), ed.selectedAudio()} {
@@ -228,13 +310,19 @@ func (m *Model) editorView() string {
 			note = warnStyle.Render("⚠ " + problem + " — ffmpeg will re-encode")
 		}
 	}
-	if m.ffmpeg == "" &&
-		format.SelectionNeedsFFmpeg(ed.selectedVideo(), ed.selectedAudio(), ed.merge) {
+	if m.ffmpeg == "" && format.SelectionNeedsFFmpeg(ed.selectedVideo(), ed.selectedAudio(), ed.merge) {
 		note = warnStyle.Render("⚠ " + m.missingFFmpegHint(ed.merge))
 	}
 	lines = append(lines, "", note)
 	if video := ed.selectedVideo(); video != nil && video.Kind == format.Muxed {
 		lines = append(lines, dimStyle.Render("muxed stream — audio comes inside the video file"))
+	}
+	if ed.subtitlesOn {
+		mode := "descargar aparte (.srt)"
+		if m.subtitleMode == "embed" {
+			mode = "embeber con ffmpeg"
+		}
+		lines = append(lines, dimStyle.Render("subtítulo: "+mode))
 	}
 	lines = append(lines, dimStyle.Render(fmt.Sprintf(
 		"show incompatible: %v  (i) · tab switch · ↑↓ move · Enter apply · Esc cancel", ed.showBad)))

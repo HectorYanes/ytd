@@ -174,6 +174,18 @@ type rawFormat struct {
 	Protocol       string   `json:"protocol"`
 }
 
+// SubtitleFormat is one subtitle variant exposed by yt-dlp.
+type SubtitleFormat struct {
+	Ext  string `json:"ext"`
+	Name string `json:"name"`
+}
+
+// SubtitleTrack is one selectable subtitle language.
+type SubtitleTrack struct {
+	Lang string `json:"lang"`
+	Name string `json:"name"`
+}
+
 // Info is the part of `yt-dlp -J` output the app uses.
 type Info struct {
 	Type       string  `json:"_type"`
@@ -185,10 +197,11 @@ type Info struct {
 	WebpageURL string  `json:"webpage_url"`
 	// URL and Availability appear on flat playlist entries: URL is the video
 	// page address and Availability flags private or premium entries.
-	URL          string      `json:"url"`
-	Availability string      `json:"availability"`
-	Entries      []Info      `json:"entries"`
-	Formats      []rawFormat `json:"formats"`
+	URL          string                      `json:"url"`
+	Availability string                      `json:"availability"`
+	Entries      []Info                      `json:"entries"`
+	Formats      []rawFormat                 `json:"formats"`
+	Subtitles    map[string][]SubtitleFormat `json:"subtitles"`
 }
 
 func jsonString(value any) string {
@@ -258,6 +271,72 @@ func UnmarshalInfo(payload []byte) (Info, []Fmt, error) {
 		return Info{}, nil, err
 	}
 	return info, ParseFormats(info), nil
+}
+
+// SubtitleTracks returns manual subtitle tracks in stable language order.
+func SubtitleTracks(info Info) []SubtitleTrack {
+	if len(info.Subtitles) == 0 {
+		return nil
+	}
+	langs := make([]string, 0, len(info.Subtitles))
+	for lang := range info.Subtitles {
+		lang = strings.TrimSpace(lang)
+		if lang == "" {
+			continue
+		}
+		langs = append(langs, lang)
+	}
+	sort.Strings(langs)
+	out := make([]SubtitleTrack, 0, len(langs))
+	for _, lang := range langs {
+		name := lang
+		for _, item := range info.Subtitles[lang] {
+			if strings.TrimSpace(item.Name) != "" {
+				name = item.Name
+				break
+			}
+		}
+		out = append(out, SubtitleTrack{Lang: lang, Name: name})
+	}
+	return out
+}
+
+// FilterSubtitleTracks keeps tracks whose language matches preferred.
+// preferred is a comma/space separated list of language codes; empty means all.
+func FilterSubtitleTracks(tracks []SubtitleTrack, preferred string) []SubtitleTrack {
+	wanted := parseLangList(preferred)
+	if len(wanted) == 0 {
+		out := make([]SubtitleTrack, len(tracks))
+		copy(out, tracks)
+		return out
+	}
+	out := make([]SubtitleTrack, 0, len(tracks))
+	for _, track := range tracks {
+		lang := strings.ToLower(strings.TrimSpace(track.Lang))
+		if _, ok := wanted[lang]; ok {
+			out = append(out, track)
+		}
+	}
+	return out
+}
+
+func parseLangList(raw string) map[string]struct{} {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	out := map[string]struct{}{}
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+		part = strings.ToLower(strings.TrimSpace(part))
+		if part == "" {
+			continue
+		}
+		out[part] = struct{}{}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func classify(raw rawFormat) (Kind, bool) {
@@ -754,23 +833,25 @@ func bestByQuality(candidates []Fmt) *Fmt {
 
 // Job is one queue row: a URL plus its formats, choice and download state.
 type Job struct {
-	UID         int
-	URL         string
-	Title       string
-	Uploader    string
-	Duration    float64
-	Formats     []Fmt
-	VideoID     string
-	AudioID     string
-	Status      Status
-	Percent     float64
-	Speed       string
-	ETA         string
-	Size        string
-	Error       string
-	Path        string
-	PartCurrent int
-	PartTotal   int
+	UID          int
+	URL          string
+	Title        string
+	Uploader     string
+	Duration     float64
+	Formats      []Fmt
+	Subtitles    []SubtitleTrack
+	VideoID      string
+	AudioID      string
+	SubtitleLang string
+	Status       Status
+	Percent      float64
+	Speed        string
+	ETA          string
+	Size         string
+	Error        string
+	Path         string
+	PartCurrent  int
+	PartTotal    int
 }
 
 // NewJob builds a row in its initial state.

@@ -1835,3 +1835,43 @@ func TestEditorFormatChangeOnAPausedRowWaitsForDownload(t *testing.T) {
 	model.manager.KillAll()
 	waitManager(t, model)
 }
+
+func TestSubtitlePickerOpensAfterAudioSelectionAndFiltersLangs(t *testing.T) {
+	model := newModel(t, Options{MergeFormat: "mp4"})
+	model.subtitlesEnabled = true
+	model.subtitleLangs = "es,en"
+	model.subtitleMode = "sidecar"
+	result := fixtureResult("A video")
+	result.Info.Subtitles = map[string][]format.SubtitleFormat{
+		"en": {{Ext: "vtt", Name: "English"}},
+		"es": {{Ext: "vtt", Name: "Español"}},
+		"fr": {{Ext: "vtt", Name: "Français"}},
+	}
+	analyzedRowWith(t, model, "https://example.test/a", result)
+	press(model, "right")
+	model.fmtCursor = indexOfFormat(model.visible, "137")
+	press(model, "enter") // pick video -> stage audio
+	model.fmtCursor = indexOfFormat(model.visible, "140")
+	press(model, "enter") // pick audio -> should open subtitle picker
+
+	if model.editor == nil {
+		t.Fatal("expected subtitle editor to open after audio selection")
+	}
+	if model.editor.side != editorSideSubtitle {
+		t.Fatalf("editor side = %d, want subtitle side", model.editor.side)
+	}
+	got := make([]string, 0, len(model.editor.subs))
+	for _, sub := range model.editor.subs {
+		got = append(got, sub.Lang)
+	}
+	want := []string{"", "en", "es"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("subtitle langs = %v, want %v", got, want)
+	}
+
+	press(model, "down") // select en
+	press(model, "enter")
+	if model.jobs[0].SubtitleLang != "en" {
+		t.Fatalf("subtitle lang = %q, want en", model.jobs[0].SubtitleLang)
+	}
+}

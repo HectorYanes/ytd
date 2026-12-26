@@ -9,7 +9,13 @@ import (
 
 func TestSettingsRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "ytd", "settings.json")
-	want := Settings{OutDir: "/home/u/Videos", CookiesBrowser: "firefox"}
+	want := Settings{
+		OutDir:           "/home/u/Videos",
+		CookiesBrowser:   "firefox",
+		SubtitlesEnabled: true,
+		SubtitleLangs:    "es,en",
+		SubtitleMode:     "embed",
+	}
 	if err := SaveSettings(path, want); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -18,6 +24,21 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if warning != "" {
 		t.Fatalf("warning = %q", warning)
 	}
+	if got != want {
+		t.Errorf("settings = %+v, want %+v", got, want)
+	}
+}
+
+func TestLoadSettingsMissingSubtitleFieldsDefaultToSidecar(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"outdir":"/v","cookies_browser":"chrome"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, warning := LoadSettings(path)
+	if warning != "" {
+		t.Fatalf("warning = %q", warning)
+	}
+	want := Settings{OutDir: "/v", CookiesBrowser: "chrome", SubtitleMode: SubtitleModeSidecar}
 	if got != want {
 		t.Errorf("settings = %+v, want %+v", got, want)
 	}

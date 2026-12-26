@@ -206,11 +206,11 @@ func TestAnalyzeAndDownloadCommandShapes(t *testing.T) {
 
 	job := format.NewJob(1, "URL")
 	job.VideoID, job.AudioID = "299", "140"
-	got := DownloadCommand([]string{"yt-dlp"}, *job, "/out")
+	got := DownloadCommand([]string{"yt-dlp"}, *job, "/out", SubtitleConfig{})
 	if strings.Join(got, " ") != "yt-dlp -f 299+140 -P home:/out --newline URL" {
 		t.Errorf("download command = %v", got)
 	}
-	auto := DownloadCommand([]string{"yt-dlp"}, *format.NewJob(1, "URL"), "/out")
+	auto := DownloadCommand([]string{"yt-dlp"}, *format.NewJob(1, "URL"), "/out", SubtitleConfig{})
 	if strings.Join(auto, " ") != "yt-dlp -P home:/out --newline URL" {
 		t.Errorf("auto download command must not pass -f: %v", auto)
 	}
@@ -1179,7 +1179,7 @@ func TestHybridCommandShapes(t *testing.T) {
 		t.Errorf("stream command = %v", stream)
 	}
 
-	neutral := NeutralDownloadCommand([]string{"yt-dlp"}, *job, "/out")
+	neutral := NeutralDownloadCommand([]string{"yt-dlp"}, *job, "/out", SubtitleConfig{})
 	wantNeutral := "yt-dlp -f 137+140 --fixup never --no-embed-metadata --no-embed-thumbnail --no-embed-subs --no-exec -P home:/out --newline URL"
 	if strings.Join(neutral, " ") != wantNeutral {
 		t.Errorf("neutral command = %v", neutral)
@@ -1863,5 +1863,34 @@ func TestManagerRestartClearsStaleProgressForNonPausedJobs(t *testing.T) {
 	}
 	if snap.Percent != 0 || snap.Size != "" || snap.PartCurrent != 0 || snap.PartTotal != 0 {
 		t.Fatalf("stale progress carried into restart: percent=%v size=%q part=%d/%d", snap.Percent, snap.Size, snap.PartCurrent, snap.PartTotal)
+	}
+}
+
+func TestDownloadCommandIncludesSubtitleSidecarArgs(t *testing.T) {
+	job := format.NewJob(1, "URL")
+	job.VideoID = "137"
+	job.AudioID = "140"
+	job.SubtitleLang = "es"
+	got := DownloadCommand([]string{"yt-dlp"}, *job, "/out", SubtitleConfig{Enabled: true, Mode: "sidecar"})
+	joined := strings.Join(got, " ")
+	for _, want := range []string{"--write-subs", "--sub-langs es", "--sub-format srt/best", "--convert-subs srt"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("command missing %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "--embed-subs") {
+		t.Fatalf("sidecar mode should not embed subs: %s", joined)
+	}
+}
+
+func TestDownloadCommandIncludesEmbedSubtitleArgs(t *testing.T) {
+	job := format.NewJob(1, "URL")
+	job.VideoID = "137"
+	job.AudioID = "140"
+	job.SubtitleLang = "en"
+	got := DownloadCommand([]string{"yt-dlp"}, *job, "/out", SubtitleConfig{Enabled: true, Mode: "embed"})
+	joined := strings.Join(got, " ")
+	if !strings.Contains(joined, "--embed-subs") {
+		t.Fatalf("embed mode should include --embed-subs: %s", joined)
 	}
 }

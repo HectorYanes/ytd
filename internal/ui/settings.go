@@ -28,23 +28,28 @@ const (
 	settingsBrowse settingsMode = iota
 	settingsEditOutDir
 	settingsPickBrowser
+	settingsEditSubtitleLangs
 )
 
 const (
-	settingsRowOutDir  = 0
-	settingsRowCookies = 1
-	settingsRowPlugins = 2
-	settingsRowCount   = 3
+	settingsRowOutDir        = 0
+	settingsRowCookies       = 1
+	settingsRowPlugins       = 2
+	settingsRowSubtitles     = 3
+	settingsRowSubtitleLangs = 4
+	settingsRowSubtitleMode  = 5
+	settingsRowCount         = 6
 )
 
 // settingsState is the settings page's own cursor and widgets. It lives beside
 // the download state so switching tabs never loses the queue.
 type settingsState struct {
-	row           int
-	mode          settingsMode
-	outdirInput   textinput.Model
-	browsers      []ytdlp.Browser
-	browserCursor int
+	row                int
+	mode               settingsMode
+	outdirInput        textinput.Model
+	subtitleLangsInput textinput.Model
+	browsers           []ytdlp.Browser
+	browserCursor      int
 }
 
 func newSettingsState(outdir string) settingsState {
@@ -53,7 +58,11 @@ func newSettingsState(outdir string) settingsState {
 	input.Prompt = "› "
 	input.CharLimit = 0
 	input.SetValue(outdir)
-	return settingsState{outdirInput: input}
+	langs := textinput.New()
+	langs.Placeholder = "es,en,pt"
+	langs.Prompt = "› "
+	langs.CharLimit = 0
+	return settingsState{outdirInput: input, subtitleLangsInput: langs}
 }
 
 // handleSettingsKey owns every key while the settings page is visible.
@@ -78,6 +87,28 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		var cmd tea.Cmd
 		m.settings.outdirInput, cmd = m.settings.outdirInput.Update(msg)
+		return cmd
+
+	case settingsEditSubtitleLangs:
+		switch key {
+		case "esc":
+			m.settings.subtitleLangsInput.SetValue(m.subtitleLangs)
+			m.settings.subtitleLangsInput.Blur()
+			m.settings.mode = settingsBrowse
+			return nil
+		case "enter":
+			m.subtitleLangs = normalizeSubtitleLangs(m.settings.subtitleLangsInput.Value())
+			m.settings.subtitleLangsInput.SetValue(m.subtitleLangs)
+			m.settings.subtitleLangsInput.Blur()
+			m.settings.mode = settingsBrowse
+			m.saveSettings()
+			m.notify("Idiomas de subtítulos guardados.")
+			return nil
+		case "ctrl+v":
+			return pasteClipboardCmd()
+		}
+		var cmd tea.Cmd
+		m.settings.subtitleLangsInput, cmd = m.settings.subtitleLangsInput.Update(msg)
 		return cmd
 
 	case settingsPickBrowser:
@@ -135,6 +166,12 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 			m.openBrowserPicker()
 		case settingsRowPlugins:
 			return m.startFFmpegInstall()
+		case settingsRowSubtitles:
+			m.toggleSubtitlesEnabled()
+		case settingsRowSubtitleLangs:
+			m.startSubtitleLangsEdit()
+		case settingsRowSubtitleMode:
+			m.toggleSubtitleMode()
 		}
 	}
 	return nil
@@ -148,9 +185,11 @@ func (m *Model) openPage(target page) {
 	m.page = target
 	m.settings.mode = settingsBrowse
 	m.settings.outdirInput.Blur()
+	m.settings.subtitleLangsInput.Blur()
 	m.setArea(areaQueue)
 	if target == pageSettings {
 		m.settings.outdirInput.SetValue(m.outdir)
+		m.settings.subtitleLangsInput.SetValue(m.subtitleLangs)
 	}
 }
 
@@ -266,12 +305,82 @@ func (m *Model) saveSettings() {
 		return
 	}
 	err := store.SaveSettings(m.settingsPath, store.Settings{
-		OutDir:         m.outdir,
-		CookiesBrowser: m.cookiesBrowser,
+		OutDir:           m.outdir,
+		CookiesBrowser:   m.cookiesBrowser,
+		SubtitlesEnabled: m.subtitlesEnabled,
+		SubtitleLangs:    m.subtitleLangs,
+		SubtitleMode:     m.subtitleMode,
 	})
 	if err != nil {
 		m.writeLog("warn", "settings: no se pudo guardar: "+err.Error())
 	}
+}
+
+func (m *Model) syncSubtitleConfig() {
+	m.manager.SetSubtitleConfig(ytdlp.SubtitleConfig{Enabled: m.subtitlesEnabled, Mode: m.subtitleMode})
+}
+
+func (m *Model) toggleSubtitlesEnabled() {
+	m.subtitlesEnabled = !m.subtitlesEnabled
+	m.saveSettings()
+	m.syncSubtitleConfig()
+	if m.subtitlesEnabled {
+		m.notify("Subtítulos activados.")
+	} else {
+		m.notify("Subtítulos desactivados.")
+	}
+}
+
+func (m *Model) startSubtitleLangsEdit() {
+	if !m.subtitlesEnabled {
+		m.notify("Activá Subtítulos primero para configurar idiomas.")
+		return
+	}
+	m.settings.mode = settingsEditSubtitleLangs
+	m.settings.subtitleLangsInput.SetValue(m.subtitleLangs)
+	m.settings.subtitleLangsInput.Focus()
+}
+
+func (m *Model) toggleSubtitleMode() {
+	if m.subtitleMode == store.SubtitleModeEmbed {
+		m.subtitleMode = store.SubtitleModeSidecar
+		m.saveSettings()
+		m.syncSubtitleConfig()
+		m.notify("Subtítulos: se descargarán aparte en .srt.")
+		return
+	}
+	if m.ffmpeg == "" {
+		m.subtitleMode = store.SubtitleModeSidecar
+		m.saveSettings()
+		m.syncSubtitleConfig()
+		m.notify("Para embeber subtítulos con ffmpeg tenés que instalar ffmpeg. La opción volvió a descarga aparte.")
+		return
+	}
+	m.subtitleMode = store.SubtitleModeEmbed
+	m.saveSettings()
+	m.syncSubtitleConfig()
+	m.notify("Subtítulos: se embeberán con ffmpeg.")
+}
+
+func normalizeSubtitleLangs(raw string) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+		part = strings.ToLower(strings.TrimSpace(part))
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		out = append(out, part)
+	}
+	return strings.Join(out, ",")
+}
+
+func (m *Model) subtitleModeLabel() string {
+	if m.subtitleMode == store.SubtitleModeEmbed {
+		return "embeber con ffmpeg"
+	}
+	return "descargar aparte (.srt)"
 }
 
 // ffmpegPluginValue is the Complementos row text: the ffmpeg ytd will use and
@@ -362,6 +471,12 @@ func (m *Model) applyFFmpeg() {
 	m.manager.SetFFmpegPath(m.ffmpeg)
 	m.refreshDerived()
 	if res.Path == "" {
+		if m.subtitleMode == store.SubtitleModeEmbed {
+			m.subtitleMode = store.SubtitleModeSidecar
+			m.saveSettings()
+			m.syncSubtitleConfig()
+			m.writeLog("warn", "subtítulos: ffmpeg no disponible, se volvió a descarga aparte (.srt)")
+		}
 		m.writeLog("dim", "ffmpeg: ninguna copia disponible")
 		m.notify("ffmpeg quitado. Las descargas vuelven al merge MP4 en Go.")
 		return
@@ -467,6 +582,33 @@ func (m *Model) settingsPanel(rows int) []string {
 	} else {
 		add(dimStyle.Render("    Enter instalar · d quitar (solo la copia administrada)"))
 	}
+
+	add("")
+	add(mark(settingsRowSubtitles) + titleStyle.Render("subtítulos"))
+	subValue := "desactivados"
+	if m.subtitlesEnabled {
+		subValue = "activados"
+	}
+	add("    " + accentStyle.Render(subValue))
+	add(dimStyle.Render("    Enter alterna"))
+
+	add("")
+	add(mark(settingsRowSubtitleLangs) + titleStyle.Render("idiomas de subtítulos"))
+	if m.settings.mode == settingsEditSubtitleLangs {
+		add("    " + m.settings.subtitleLangsInput.View())
+	} else {
+		langs := m.subtitleLangs
+		if langs == "" {
+			langs = "(todos los disponibles)"
+		}
+		add("    " + accentStyle.Render(langs))
+	}
+	add(dimStyle.Render("    Enter editar (ej: es,en,pt)"))
+
+	add("")
+	add(mark(settingsRowSubtitleMode) + titleStyle.Render("modo de subtítulos"))
+	add("    " + accentStyle.Render(m.subtitleModeLabel()))
+	add(dimStyle.Render("    Enter alterna (embeber requiere ffmpeg)"))
 
 	add("")
 	add(dimStyle.Render("  yt-dlp   " + m.ytdlpOrigin))

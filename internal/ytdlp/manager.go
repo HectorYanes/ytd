@@ -100,6 +100,7 @@ type Manager struct {
 
 	mu             sync.Mutex
 	cookies        string
+	subtitles      SubtitleConfig
 	jobs           map[int]*format.Job
 	running        map[int]context.CancelFunc
 	queued         map[int]bool
@@ -374,6 +375,13 @@ func (m *Manager) CookiesBrowser() string {
 	return m.cookies
 }
 
+// SetSubtitleConfig updates subtitle download behavior.
+func (m *Manager) SetSubtitleConfig(cfg SubtitleConfig) {
+	m.mu.Lock()
+	m.subtitles = cfg
+	m.mu.Unlock()
+}
+
 // SetFFmpegPath updates the ffmpeg later downloads will use. It is safe to call
 // while jobs run; a download reads the path once when it starts.
 func (m *Manager) SetFFmpegPath(path string) {
@@ -390,11 +398,13 @@ func (m *Manager) SetFFmpegPath(path string) {
 func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix []string, stagingDir, outDir string) error {
 	m.mu.Lock()
 	ffmpegPath := m.FFmpegPath
+	subCfg := m.subtitles
 	m.mu.Unlock()
 
+	subActive := subCfg.Enabled && strings.TrimSpace(job.SubtitleLang) != ""
 	mergeable := job.NativeMP4Merge(m.MergeFormat)
 	forced := m.NativeMerge || ffmpegPath == ""
-	if mergeable && (forced || !m.UserPostProcessing) {
+	if mergeable && !subActive && (forced || !m.UserPostProcessing) {
 		err := m.hybridDownload(ctx, uid, job, prefix, stagingDir, outDir)
 		if err == nil {
 			return nil
@@ -412,10 +422,13 @@ func (m *Manager) download(ctx context.Context, uid int, job *format.Job, prefix
 			"merging %s + %s into %s needs ffmpeg, which is not installed; pick a muxed format or install ffmpeg",
 			job.VideoID, job.AudioID, familyOrMP4(m.MergeFormat))
 	}
+	if subActive && subCfg.Mode == "embed" && ffmpegPath == "" {
+		return fmt.Errorf("embeber subtítulos necesita ffmpeg; instalalo o cambiá el modo a descarga aparte (.srt)")
+	}
 
-	cmd := DownloadCommand(prefix, *job, stagingDir)
+	cmd := DownloadCommand(prefix, *job, stagingDir, subCfg)
 	if ffmpegPath == "" {
-		cmd = NeutralDownloadCommand(prefix, *job, stagingDir)
+		cmd = NeutralDownloadCommand(prefix, *job, stagingDir, subCfg)
 	}
 	weights := mergeWeightsFor(job)
 	separate := job.HasSeparateStreams()

@@ -12,11 +12,20 @@ import (
 // SettingsVersion is the schema of the settings file.
 const SettingsVersion = 1
 
+// SubtitleMode controls how a selected subtitle is delivered.
+const (
+	SubtitleModeSidecar = "sidecar"
+	SubtitleModeEmbed   = "embed"
+)
+
 // Settings is the user's saved configuration: where downloads go and which
 // browser yt-dlp should read cookies from. Empty values mean "not chosen".
 type Settings struct {
-	OutDir         string `json:"outdir"`
-	CookiesBrowser string `json:"cookies_browser"`
+	OutDir           string `json:"outdir"`
+	CookiesBrowser   string `json:"cookies_browser"`
+	SubtitlesEnabled bool   `json:"subtitles_enabled"`
+	SubtitleLangs    string `json:"subtitle_langs"`
+	SubtitleMode     string `json:"subtitle_mode"`
 }
 
 type settingsFile struct {
@@ -49,9 +58,16 @@ func LoadSettings(path string) (Settings, string) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return Settings{}, fmt.Sprintf("settings: ignoring unreadable %s", filepath.Base(path))
 	}
+	mode := file.SubtitleMode
+	if mode != SubtitleModeEmbed {
+		mode = SubtitleModeSidecar
+	}
 	return Settings{
-		OutDir:         file.OutDir,
-		CookiesBrowser: file.CookiesBrowser,
+		OutDir:           file.OutDir,
+		CookiesBrowser:   file.CookiesBrowser,
+		SubtitlesEnabled: file.SubtitlesEnabled,
+		SubtitleLangs:    file.SubtitleLangs,
+		SubtitleMode:     mode,
 	}, ""
 }
 

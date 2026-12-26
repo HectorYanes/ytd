@@ -217,3 +217,50 @@ func TestNormalizeOutDir(t *testing.T) {
 		}
 	}
 }
+
+func TestSubtitleEmbedModeRequiresFFmpeg(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "settings.json")
+	model := newModel(t, Options{SettingsPath: settingsPath})
+	// no ffmpeg available in test model by default
+	model.ffmpeg = ""
+	model.subtitleMode = store.SubtitleModeSidecar
+
+	press(model, "f2") // settings
+	// move to subtitle mode row (outdir,cookies,plugins,subtitles,langs,mode)
+	for i := 0; i < settingsRowSubtitleMode; i++ {
+		press(model, "down")
+	}
+	press(model, "enter") // try to enable embed
+
+	if model.subtitleMode != store.SubtitleModeSidecar {
+		t.Fatalf("subtitle mode = %q, want sidecar when ffmpeg missing", model.subtitleMode)
+	}
+	if !strings.Contains(model.notice, "instalar ffmpeg") {
+		t.Fatalf("notice = %q, want ffmpeg warning", model.notice)
+	}
+	saved, _ := store.LoadSettings(settingsPath)
+	if saved.SubtitleMode != store.SubtitleModeSidecar {
+		t.Fatalf("saved subtitle mode = %q, want sidecar", saved.SubtitleMode)
+	}
+}
+
+func TestSubtitleEmbedModeCanBeEnabledWhenFFmpegPresent(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "settings.json")
+	model := newModel(t, Options{SettingsPath: settingsPath})
+	model.ffmpeg = "/usr/bin/ffmpeg"
+	model.subtitleMode = store.SubtitleModeSidecar
+
+	press(model, "f2")
+	for i := 0; i < settingsRowSubtitleMode; i++ {
+		press(model, "down")
+	}
+	press(model, "enter")
+
+	if model.subtitleMode != store.SubtitleModeEmbed {
+		t.Fatalf("subtitle mode = %q, want embed", model.subtitleMode)
+	}
+	saved, _ := store.LoadSettings(settingsPath)
+	if saved.SubtitleMode != store.SubtitleModeEmbed {
+		t.Fatalf("saved subtitle mode = %q, want embed", saved.SubtitleMode)
+	}
+}

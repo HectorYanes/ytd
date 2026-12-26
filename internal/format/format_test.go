@@ -598,3 +598,36 @@ func TestSelectionNeedsFFmpeg(t *testing.T) {
 		}
 	}
 }
+
+func TestUnmarshalInfoParsesSubtitleTracks(t *testing.T) {
+	payload := []byte(`{"id":"abc","title":"t","subtitles":{"en":[{"ext":"vtt","name":"English"},{"ext":"srt","name":"English"}],"es":[{"ext":"vtt","name":"Español"}],"pt":[{"ext":"vtt","name":"Portuguese"}]},"automatic_captions":{"en":[{"ext":"vtt","name":"English auto"}]},"formats":[]}`)
+	info, _, err := UnmarshalInfo(payload)
+	if err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := SubtitleTracks(info)
+	if len(got) != 3 {
+		t.Fatalf("tracks = %+v", got)
+	}
+	if got[0].Lang != "en" || got[0].Name != "English" {
+		t.Errorf("track[0] = %+v", got[0])
+	}
+	if got[1].Lang != "es" || got[1].Name != "Español" {
+		t.Errorf("track[1] = %+v", got[1])
+	}
+	if got[2].Lang != "pt" {
+		t.Errorf("track[2] = %+v", got[2])
+	}
+}
+
+func TestSubtitleTracksFiltersByPreferredLangs(t *testing.T) {
+	tracks := []SubtitleTrack{{Lang: "en", Name: "English"}, {Lang: "es", Name: "Español"}, {Lang: "pt", Name: "Portuguese"}}
+	got := FilterSubtitleTracks(tracks, "es, pt")
+	if len(got) != 2 || got[0].Lang != "es" || got[1].Lang != "pt" {
+		t.Errorf("filtered = %+v", got)
+	}
+	got = FilterSubtitleTracks(tracks, "")
+	if len(got) != 3 {
+		t.Errorf("empty filter should keep all: %+v", got)
+	}
+}

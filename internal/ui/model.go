@@ -193,9 +193,12 @@ type Model struct {
 
 	// The settings page is its own top-level tab; its state lives here so the
 	// queue keeps running while it is open.
-	page           page
-	settingsPath   string
-	cookiesBrowser string
+	page             page
+	settingsPath     string
+	cookiesBrowser   string
+	subtitlesEnabled bool
+	subtitleLangs    string
+	subtitleMode     string
 	// cookiesMu guards cookiesBrowser against the analysis goroutine reading it
 	// while the settings page changes it.
 	cookiesMu      sync.RWMutex
@@ -273,8 +276,17 @@ func New(options Options) *Model {
 		pending:          map[int]bool{},
 		settingsPath:     settingsPath,
 		cookiesBrowser:   saved.CookiesBrowser,
+		subtitlesEnabled: saved.SubtitlesEnabled,
+		subtitleLangs:    saved.SubtitleLangs,
+		subtitleMode:     saved.SubtitleMode,
 		detectBrowsers:   detectBrowsers,
 		settings:         newSettingsState(outdir),
+	}
+	if m.subtitleMode == "" {
+		m.subtitleMode = store.SubtitleModeSidecar
+	}
+	if m.subtitleMode == store.SubtitleModeEmbed && m.ffmpeg == "" {
+		m.subtitleMode = store.SubtitleModeSidecar
 	}
 	if options.Analyze == nil {
 		// Read the browser on every call: the settings page can change it while
@@ -330,6 +342,7 @@ func New(options Options) *Model {
 	m.manager.MergeFormat = m.mergeFormat
 	m.manager.FFmpegPath = m.ffmpeg
 	m.manager.SetCookiesBrowser(m.cookiesBrowser)
+	m.syncSubtitleConfig()
 	if options.Spawn != nil {
 		m.manager.Spawn = options.Spawn
 	}
@@ -663,6 +676,7 @@ func (m *Model) absorb(job *format.Job, result ytdlp.AnalyzeResult) []tea.Cmd {
 	job.Uploader = result.Info.Uploader
 	job.Duration = result.Info.Duration
 	job.Formats = result.Formats
+	job.Subtitles = format.SubtitleTracks(result.Info)
 	if job.VideoID == "" && job.AudioID == "" {
 		job.VideoID, job.AudioID = m.defaultSelection(job.Formats)
 	}
@@ -1302,8 +1316,17 @@ func (m *Model) startEdit() tea.Cmd {
 		}
 		return nil
 	}
-	m.editor = newEditor(*job, m.mergeFormat)
+	m.editor = newEditor(*job, m.mergeFormat, m.subtitlesEnabled, m.subtitleLangs)
 	return nil
+}
+
+func (m *Model) openSubtitlePicker(uid int) {
+	job := m.jobByUID(uid)
+	if job == nil || !job.Analyzed() || !m.subtitlesEnabled {
+		return
+	}
+	m.editor = newEditor(*job, m.mergeFormat, m.subtitlesEnabled, m.subtitleLangs)
+	m.editor.side = editorSideSubtitle
 }
 
 func (m *Model) download() tea.Cmd {
@@ -1530,6 +1553,9 @@ func (m *Model) pickAudio(formatID string) bool {
 	job.AudioID = candidate.ID
 	m.markDirty()
 	m.refreshDerived()
+	if m.subtitlesEnabled {
+		m.openSubtitlePicker(job.UID)
+	}
 	return true
 }
 
@@ -1547,6 +1573,9 @@ func (m *Model) pickMuxed(formatID string) bool {
 	m.stage = stageVideo
 	m.markDirty()
 	m.refreshDerived()
+	if m.subtitlesEnabled {
+		m.openSubtitlePicker(job.UID)
+	}
 	return true
 }
 

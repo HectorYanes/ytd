@@ -97,23 +97,30 @@ type queueFile struct {
 }
 
 type jobDTO struct {
-	UID         int      `json:"uid"`
-	URL         string   `json:"url"`
-	Title       string   `json:"title"`
-	Uploader    string   `json:"uploader"`
-	Duration    float64  `json:"duration"`
-	Formats     []fmtDTO `json:"formats"`
-	VideoID     string   `json:"video_id"`
-	AudioID     string   `json:"audio_id"`
-	Status      string   `json:"status"`
-	Percent     float64  `json:"percent"`
-	Speed       string   `json:"speed"`
-	ETA         string   `json:"eta"`
-	Size        string   `json:"size"`
-	Error       string   `json:"error"`
-	Path        string   `json:"path"`
-	PartCurrent int      `json:"part_current,omitempty"`
-	PartTotal   int      `json:"part_total,omitempty"`
+	UID          int           `json:"uid"`
+	URL          string        `json:"url"`
+	Title        string        `json:"title"`
+	Uploader     string        `json:"uploader"`
+	Duration     float64       `json:"duration"`
+	Formats      []fmtDTO      `json:"formats"`
+	Subtitles    []subtitleDTO `json:"subtitles,omitempty"`
+	VideoID      string        `json:"video_id"`
+	AudioID      string        `json:"audio_id"`
+	SubtitleLang string        `json:"subtitle_lang,omitempty"`
+	Status       string        `json:"status"`
+	Percent      float64       `json:"percent"`
+	Speed        string        `json:"speed"`
+	ETA          string        `json:"eta"`
+	Size         string        `json:"size"`
+	Error        string        `json:"error"`
+	Path         string        `json:"path"`
+	PartCurrent  int           `json:"part_current,omitempty"`
+	PartTotal    int           `json:"part_total,omitempty"`
+}
+
+type subtitleDTO struct {
+	Lang string `json:"lang"`
+	Name string `json:"name"`
 }
 
 type fmtDTO struct {
@@ -151,10 +158,14 @@ func jobsToDTO(jobs []format.Job) []jobDTO {
 				Kind: string(candidate.Kind), Available: &available,
 			})
 		}
+		subs := make([]subtitleDTO, 0, len(job.Subtitles))
+		for _, sub := range job.Subtitles {
+			subs = append(subs, subtitleDTO{Lang: sub.Lang, Name: sub.Name})
+		}
 		out = append(out, jobDTO{
 			UID: job.UID, URL: job.URL, Title: job.Title, Uploader: job.Uploader,
-			Duration: job.Duration, Formats: formats,
-			VideoID: job.VideoID, AudioID: job.AudioID,
+			Duration: job.Duration, Formats: formats, Subtitles: subs,
+			VideoID: job.VideoID, AudioID: job.AudioID, SubtitleLang: job.SubtitleLang,
 			Status: string(job.Status), Percent: job.Percent,
 			Speed: job.Speed, ETA: job.ETA, Size: job.Size,
 			Error: job.Error, Path: job.Path,
@@ -219,10 +230,18 @@ func jobFromDTO(dto jobDTO) (format.Job, bool) {
 			formats = append(formats, candidate)
 		}
 	}
+	subs := make([]format.SubtitleTrack, 0, len(dto.Subtitles))
+	for _, entry := range dto.Subtitles {
+		lang := strings.TrimSpace(entry.Lang)
+		if lang == "" {
+			continue
+		}
+		subs = append(subs, format.SubtitleTrack{Lang: lang, Name: entry.Name})
+	}
 	return format.Job{
 		UID: dto.UID, URL: url, Title: dto.Title, Uploader: dto.Uploader,
-		Duration: dto.Duration, Formats: formats,
-		VideoID: dto.VideoID, AudioID: dto.AudioID,
+		Duration: dto.Duration, Formats: formats, Subtitles: subs,
+		VideoID: dto.VideoID, AudioID: dto.AudioID, SubtitleLang: dto.SubtitleLang,
 		Status: statusFromDTO(dto.Status), Percent: dto.Percent,
 		Speed: dto.Speed, ETA: dto.ETA, Size: dto.Size,
 		Error: dto.Error, Path: dto.Path,
