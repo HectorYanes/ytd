@@ -646,6 +646,20 @@ func (m *Model) videoPanelTitle() string {
 			name += " for " + job.VideoID
 		}
 	}
+	if m.stage == stageSubtitle {
+		name = "subtítulos"
+		if job := m.focusedJob(); job != nil {
+			if job.SubtitleLang != "" {
+				name += " · seleccionado: " + job.SubtitleLang
+			} else {
+				name += " · ninguno"
+			}
+		}
+		if len(m.visibleSubs) == 0 {
+			return name
+		}
+		return fmt.Sprintf("%s · %d", name, len(m.visibleSubs))
+	}
 	if len(m.visible) == 0 {
 		return name
 	}
@@ -655,12 +669,86 @@ func (m *Model) videoPanelTitle() string {
 // formatsPanel renders the top table: the video streams, or the audio streams of
 // the video already chosen.
 func (m *Model) formatsPanel(rows int) ([]string, panelHit) {
+	if m.stage == stageSubtitle {
+		return m.subtitleTable(rows)
+	}
 	builder := columnBuilder(videoColumns)
 	if m.stage == stageAudio {
 		builder = audioColumns
 	}
 	return m.formatTable(builder, m.visible, m.fmtCursor, rows, m.area == areaFormats,
 		"(no formats match — adjust the filter)")
+}
+
+func (m *Model) subtitleTable(rows int) ([]string, panelHit) {
+	body := []string{dimStyle.Render("  sel  idioma   nombre")}
+	window := panelHit{}
+	if rows <= 0 {
+		return body, window
+	}
+	// items: index 0 = none, 1..n = visibleSubs
+	total := 1 + len(m.visibleSubs)
+	window.rows = rows
+	start := 0
+	if m.subtitleCursor >= rows {
+		start = m.subtitleCursor - rows + 1
+	}
+	window.start = start
+	for offset := 0; offset < rows; offset++ {
+		index := start + offset
+		if index >= total {
+			body = append(body, "")
+			continue
+		}
+		var line string
+		selected := false
+		if job := m.focusedJob(); job != nil {
+			if index == 0 {
+				selected = job.SubtitleLang == ""
+			} else {
+				selected = job.SubtitleLang == m.visibleSubs[index-1].Lang
+			}
+		}
+		mark := "   "
+		if selected {
+			mark = " ● "
+		}
+		if index == 0 {
+			line = mark + "  -      (ninguno)"
+		} else {
+			track := m.visibleSubs[index-1]
+			name := track.Name
+			if name == "" {
+				name = track.Lang
+			}
+			line = fmt.Sprintf("%s  %-6s %s", mark, track.Lang, name)
+		}
+		plain := padRight(truncate(line, m.panelInner()), m.panelInner())
+		if index == m.subtitleCursor {
+			style := cursorOffStyle
+			if m.area == areaFormats {
+				style = cursorOnStyle
+			}
+			body = append(body, style.Render(plain))
+		} else if selected {
+			body = append(body, selectedStyle.Render(plain))
+		} else {
+			body = append(body, plain)
+		}
+	}
+	if len(m.visibleSubs) == 0 {
+		msg := "(no hay subtítulos disponibles para este video)"
+		if job := m.focusedJob(); job != nil && len(job.Subtitles) > 0 {
+			msg = "(no hay subtítulos en los idiomas configurados)"
+		}
+		// replace last empty line if possible
+		if len(body) > 1 {
+			body[len(body)-1] = dimStyle.Render("  " + msg)
+		} else {
+			body = append(body, dimStyle.Render("  "+msg))
+		}
+	}
+	return body, window
 }
 
 // muxedPanel renders the progressive (video+audio) formats table.

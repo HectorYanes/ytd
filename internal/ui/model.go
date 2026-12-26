@@ -72,6 +72,7 @@ type stage int
 const (
 	stageVideo stage = iota
 	stageAudio
+	stageSubtitle
 )
 
 type logEntry struct {
@@ -152,11 +153,13 @@ type Model struct {
 	// visible is the top explorer table: the video streams, or the audio streams
 	// compatible with the video already chosen. muxed is the second table, shown
 	// only when the row carries progressive (video+audio) formats.
-	visible     []format.Fmt
-	fmtCursor   int
-	muxed       []format.Fmt
-	muxedCursor int
-	stage       stage
+	visible        []format.Fmt
+	fmtCursor      int
+	muxed          []format.Fmt
+	muxedCursor    int
+	visibleSubs    []format.SubtitleTrack
+	subtitleCursor int
+	stage          stage
 	// stageUID is the job the stage belongs to, so changing rows resets the
 	// explorer back to the video list.
 	stageUID int
@@ -1050,11 +1053,21 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 	case areaFormats:
 		switch key {
 		case "up", "k":
-			if m.fmtCursor > 0 {
+			if m.stage == stageSubtitle {
+				if m.subtitleCursor > 0 {
+					m.subtitleCursor--
+				}
+			} else if m.fmtCursor > 0 {
 				m.fmtCursor--
 			}
 			return nil
 		case "down", "j":
+			if m.stage == stageSubtitle {
+				if m.subtitleCursor < len(m.visibleSubs) {
+					m.subtitleCursor++
+				}
+				return nil
+			}
 			if m.fmtCursor >= len(m.visible)-1 && len(m.muxed) > 0 {
 				m.setArea(areaMuxed)
 				m.muxedCursor = 0
@@ -1063,21 +1076,38 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 			m.moveFormatCursor(1)
 			return nil
 		case "pgup":
-			m.moveFormatCursor(-8)
+			if m.stage == stageSubtitle {
+				m.subtitleCursor = max(0, m.subtitleCursor-8)
+			} else {
+				m.moveFormatCursor(-8)
+			}
 			return nil
 		case "pgdown":
-			m.moveFormatCursor(8)
+			if m.stage == stageSubtitle {
+				m.subtitleCursor = min(len(m.visibleSubs), m.subtitleCursor+8)
+			} else {
+				m.moveFormatCursor(8)
+			}
 			return nil
 		case "home", "g":
-			m.fmtCursor = 0
+			if m.stage == stageSubtitle {
+				m.subtitleCursor = 0
+			} else {
+				m.fmtCursor = 0
+			}
 			return nil
 		case "end", "G":
-			if len(m.visible) > 0 {
+			if m.stage == stageSubtitle {
+				m.subtitleCursor = len(m.visibleSubs)
+			} else if len(m.visible) > 0 {
 				m.fmtCursor = len(m.visible) - 1
 			}
 			return nil
 		case "left", "esc":
 			switch {
+			case m.stage == stageSubtitle:
+				m.stage = stageAudio
+				m.refreshVisible()
 			case m.stage == stageAudio:
 				m.backToVideos()
 			case len(m.visible) == 0 && len(m.muxed) > 0:
@@ -1511,6 +1541,10 @@ func (m *Model) deleteJob() {
 // pickAtCursor applies Enter on the top table: it picks the video and moves on
 // to the audio streams, or picks the audio stream once a video is chosen.
 func (m *Model) pickAtCursor() {
+	if m.stage == stageSubtitle {
+		m.pickSubtitleAtCursor()
+		return
+	}
 	if m.fmtCursor < 0 || m.fmtCursor >= len(m.visible) {
 		return
 	}
@@ -1524,6 +1558,26 @@ func (m *Model) pickAtCursor() {
 	if !m.pickVideo(id) {
 		m.notify("That row is not a video format.")
 	}
+}
+
+func (m *Model) pickSubtitleAtCursor() {
+	job := m.focusedJob()
+	if job == nil {
+		return
+	}
+	// cursor 0 means "none" (no subtitle)
+	if m.subtitleCursor <= 0 || m.subtitleCursor-1 >= len(m.visibleSubs) {
+		job.SubtitleLang = ""
+		m.markDirty()
+		m.refreshDerived()
+		m.notify("Subtítulo: ninguno.")
+		return
+	}
+	track := m.visibleSubs[m.subtitleCursor-1]
+	job.SubtitleLang = track.Lang
+	m.markDirty()
+	m.refreshDerived()
+	m.notify("Subtítulo seleccionado: " + track.Lang)
 }
 
 // pickMuxedAtCursor applies Enter on the progressive table.
@@ -1569,7 +1623,14 @@ func (m *Model) pickAudio(formatID string) bool {
 	m.markDirty()
 	m.refreshDerived()
 	if m.subtitlesEnabled {
-		m.openSubtitlePicker(job.UID)
+		m.stage = stageSubtitle
+		m.subtitleCursor = 0
+		m.refreshVisible()
+		if len(job.Subtitles) == 0 {
+			m.notify("Este video no tiene subtítulos disponibles.")
+		} else if len(m.visibleSubs) == 0 {
+			m.notify("No hay subtítulos disponibles en los idiomas configurados.")
+		}
 	}
 	return true
 }
@@ -1589,7 +1650,14 @@ func (m *Model) pickMuxed(formatID string) bool {
 	m.markDirty()
 	m.refreshDerived()
 	if m.subtitlesEnabled {
-		m.openSubtitlePicker(job.UID)
+		m.stage = stageSubtitle
+		m.subtitleCursor = 0
+		m.refreshVisible()
+		if len(job.Subtitles) == 0 {
+			m.notify("Este video no tiene subtítulos disponibles.")
+		} else if len(m.visibleSubs) == 0 {
+			m.notify("No hay subtítulos disponibles en los idiomas configurados.")
+		}
 	}
 	return true
 }
@@ -1698,8 +1766,8 @@ func (m *Model) showsTop() bool {
 func (m *Model) refreshVisible() {
 	job := m.focusedJob()
 	if job == nil {
-		m.visible, m.muxed = nil, nil
-		m.fmtCursor, m.muxedCursor = 0, 0
+		m.visible, m.muxed, m.visibleSubs = nil, nil, nil
+		m.fmtCursor, m.muxedCursor, m.subtitleCursor = 0, 0, 0
 		m.stage, m.stageUID = stageVideo, 0
 		return
 	}
@@ -1707,6 +1775,9 @@ func (m *Model) refreshVisible() {
 	if job.UID != m.stageUID {
 		m.stage = stageVideo
 		m.stageUID = job.UID
+	}
+	if m.stage == stageSubtitle && !m.subtitlesEnabled {
+		m.stage = stageAudio
 	}
 
 	kept := format.ApplyFilters(job.Formats, m.currentFilters())
@@ -1732,22 +1803,40 @@ func (m *Model) refreshVisible() {
 		}
 	}
 	m.muxed = muxed
+	m.visibleSubs = nil
+	if m.subtitlesEnabled && job.Analyzed() {
+		m.visibleSubs = format.FilterSubtitleTracks(job.Subtitles, m.subtitleLangs)
+	}
+	if m.stage == stageSubtitle && m.subtitleCursor == 0 {
+		for i, t := range m.visibleSubs {
+			if t.Lang == job.SubtitleLang {
+				m.subtitleCursor = i + 1
+				break
+			}
+		}
+	}
+	if m.subtitleCursor > len(m.visibleSubs) {
+		m.subtitleCursor = len(m.visibleSubs)
+	}
 
 	// A source without separate video streams has nothing to pick first, so it
 	// drops straight to the audio list.
 	if m.stage == stageVideo && len(videos) == 0 && len(audios) > 0 {
 		m.stage = stageAudio
 	}
-	if m.stage == stageVideo {
+	switch m.stage {
+	case stageVideo:
 		m.visible = containerVideos(videos, m.mergeFormat)
 		if len(m.visible) == 0 {
 			m.visible = videos // never a dead end: offer everything, flagged
 		}
-	} else {
+	case stageAudio:
 		m.visible = mergeableAudio(audios, m.mergeFormat)
 		if len(m.visible) == 0 {
 			m.visible = audios // never a dead end: offer everything, flagged
 		}
+	case stageSubtitle:
+		m.visible = nil
 	}
 
 	if m.fmtCursor >= len(m.visible) {
@@ -1756,10 +1845,13 @@ func (m *Model) refreshVisible() {
 	if m.muxedCursor >= len(m.muxed) {
 		m.muxedCursor = max(0, len(m.muxed)-1)
 	}
+	if m.subtitleCursor >= len(m.visibleSubs) {
+		m.subtitleCursor = max(0, len(m.visibleSubs)-1)
+	}
 	if len(m.muxed) == 0 && m.area == areaMuxed {
 		m.setArea(areaFormats)
 	}
-	if len(m.visible) == 0 && len(m.muxed) > 0 && m.area == areaFormats {
+	if len(m.visible) == 0 && len(m.visibleSubs) == 0 && len(m.muxed) > 0 && m.area == areaFormats {
 		m.setArea(areaMuxed)
 	}
 }
