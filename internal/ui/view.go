@@ -871,7 +871,7 @@ func (m *Model) footerView() string {
 		return m.footerLine(segments, tail)
 	}
 	return m.footerLine([]string{
-		"tab pane", "↑↓ move", "enter pick", "← back", "d download", "e edit",
+		"tab pane", "↑↓ move", "shift+↑↓ reorder", "enter pick", "← back", "d download", "e edit",
 		"s start", "space pausa", "x cancel", "f filter", "/ queue filter",
 		"l log", "F2 ajustes",
 	}, "q quit")

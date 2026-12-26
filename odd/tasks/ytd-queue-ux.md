@@ -60,7 +60,7 @@ the filter query across restarts.
 | id | specs | route | status | commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1, S5 | inline | done | this slice |
-| T2 | S2, S5 | inline | pending | — |
+| T2 | S2, S5 | inline | done | this slice |
 | T3 | S3, S5 | inline | pending | — |
 | T4 | S4, S5 | inline | pending | — |
 
@@ -97,3 +97,11 @@ the filter query across restarts.
   focused `go test ./internal/ui -run 'TestQueueFilter|TestSlashAndF'` and full
   `go test ./...` pass; `go vet ./...`, `gofmt -l .` clean. README key table
   updated. Risk: none.
+- **L5** (T2, S2): `Shift+↑/↓` in the queue calls `moveQueueRow`, which swaps
+  the focused row with its previous/next neighbor in `queueView` (so a queue
+  filter swaps visible matches across hidden rows), moves `focus` with the row,
+  marks the queue dirty and refreshes derived state. Edge presses and presses
+  without a focused match are no-ops and leave `dirty` untouched. Tests:
+  `internal/ui/reorder_test.go` (order/focus, edge no-ops, persisted
+  `queue.json` order after `flushQueue`, reorder under filter); README key table
+  and footer segment updated. Full checks pass. Risk: none.

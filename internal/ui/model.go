@@ -1081,6 +1081,10 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 			m.moveFocus(-6)
 		case "pgdown":
 			m.moveFocus(6)
+		case "shift+up":
+			m.moveQueueRow(-1)
+		case "shift+down":
+			m.moveQueueRow(1)
 		case "home", "g":
 			if len(m.queueView) > 0 {
 				m.focus = m.queueView[0]
@@ -1151,6 +1155,35 @@ func (m *Model) moveMuxedCursor(delta int) {
 		return
 	}
 	m.muxedCursor = clamp(m.muxedCursor+delta, 0, len(m.muxed)-1)
+}
+
+// moveQueueRow swaps the focused row with its neighbor in display order, so
+// Shift+↑/↓ raises or lowers its download priority. The queue filter decides
+// which rows are neighbors, and focus follows the moved row.
+func (m *Model) moveQueueRow(delta int) {
+	position := -1
+	for index, jobIndex := range m.queueView {
+		if jobIndex == m.focus {
+			position = index
+			break
+		}
+	}
+	if position < 0 {
+		return
+	}
+	target := position + delta
+	if target < 0 || target >= len(m.queueView) {
+		return
+	}
+	from, to := m.queueView[position], m.queueView[target]
+	if from < 0 || from >= len(m.jobs) || to < 0 || to >= len(m.jobs) {
+		return
+	}
+	m.jobs[from], m.jobs[to] = m.jobs[to], m.jobs[from]
+	m.focus = to
+	m.fmtCursor = 0
+	m.markDirty()
+	m.refreshDerived()
 }
 
 func (m *Model) moveFocus(delta int) {
