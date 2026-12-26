@@ -191,6 +191,13 @@ builds (Linux), never bundled with ytd.
 - **Analysis is lazy and flat.** A URL is analyzed with `yt-dlp -J
   --flat-playlist`; a playlist becomes one row per entry and each row is
   analyzed only when you ask for it.
+- **Queue UX for long lists.** `/` filters the queue by title, uploader, URL,
+  status or error text while `f` stays the format explorer's filter.
+  `Shift+↑` / `Shift+↓` reorder the focused row and persist the new order in
+  `queue.json`. On a `completado` row, `Enter` opens its output folder and `y`
+  copies its path. While downloads run, the header summarizes the active rows
+  (`2 descargando · 40% · ETA 1:10`); when the last one finishes, the terminal
+  bell and OSC 9 fire and the result is reported in the notice and log.
 - **Your yt-dlp config wins.** `ytd` passes no `-f` unless you chose streams, so
   `~/.config/yt-dlp/config` decides. `-P home:<dir>` still overrides `--paths`,
   but ytd points it at a per-job staging directory under its own state

@@ -222,10 +222,19 @@ func (m *Model) headerView() string {
 	}
 
 	right := " out " + m.outdir + " "
-	rw := lipgloss.Width(right)
+	fullRightWidth := lipgloss.Width(right)
+	rw := fullRightWidth
 	if leftWidth+rw+1 > m.width {
 		right = ""
 		rw = 0
+	}
+	if summary := m.aggregateProgress(); summary != "" {
+		segment := "  " + summary
+		sw := lipgloss.Width(segment)
+		if leftWidth+sw+fullRightWidth+1 <= m.width {
+			parts = append(parts, headerStyle.Render(segment))
+			leftWidth += sw
+		}
 	}
 	gap := max(1, m.width-leftWidth-rw)
 	line := strings.Join(parts, "") + headerStyle.Render(strings.Repeat(" ", gap))

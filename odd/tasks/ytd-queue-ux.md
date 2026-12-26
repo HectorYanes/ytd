@@ -59,10 +59,10 @@ the filter query across restarts.
 
 | id | specs | route | status | commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S5 | inline | done | this slice |
-| T2 | S2, S5 | inline | done | this slice |
-| T3 | S3, S5 | inline | done | this slice |
-| T4 | S4, S5 | inline | pending | — |
+| T1 | S1, S5 | inline | done | e4e9937 |
+| T2 | S2, S5 | inline | done | 4d96265 |
+| T3 | S3, S5 | inline | done | b288831 |
+| T4 | S4, S5 | inline | done | this slice |
 
 ## Log
 
@@ -116,3 +116,19 @@ the filter query across restarts.
   missing path no-ops, copy success, failure notices/logs, `y` on loaded row);
   README key table updated. Focused + full tests, `go vet ./...`, `gofmt -l .`
   pass. Risk: none.
+- **L7** (T4, S4): `internal/ui/batch.go` computes `aggregateProgress()` from
+  `Downloading`/`Paused` rows (counts, rounded average percent, maximum parsed
+  ETA formatted `M:SS`/`H:MM:SS`) and `headerView` shows it between tabs and the
+  output dir only when all three fit. Batch tracking counts `Done`/`Error`
+  transitions from `Downloading`; when no active rows remain and
+  `manager.Busy()` is false, `finishBatch` emits bell + OSC 9
+  (`terminalAlertText`, injectable `emitTerminalAlert`, TTY guard) and reports
+  `Batch finished: N done[ , M failed].` in notice and log (warn when failures).
+  Cancel/delete clear an unfinished batch when no active rows remain; pause does
+  not alert. Found and fixed a pre-existing `Manager.Busy` bug: `queued` kept
+  false entries after jobs started, so `Busy()` used `len(m.queued)` and stayed
+  true forever; it now ignores false entries. Tests: `internal/ui/batch_test.go`
+  (aggregate table, fit/omit at 100/70 cols, ETA parse/format, alert sequence,
+  two-download finish once, failure reporting, cancel reset, pause/no-alert,
+  manager busy guard); README queue-UX bullet. Focused and full `go test ./...`,
+  `go vet ./...`, `gofmt -l .` pass. Risk: none.

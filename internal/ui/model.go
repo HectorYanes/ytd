@@ -174,8 +174,13 @@ type Model struct {
 	manager *ytdlp.Manager
 	store   *store.Store
 	dirty   bool
-	updates chan format.Job
-	logs    chan managerLog
+	// batch tracks the downloads currently in progress so the last completion
+	// can report how the batch went.
+	batchActive bool
+	batchDone   int
+	batchFailed int
+	updates     chan format.Job
+	logs        chan managerLog
 	// installLogs carries the ffmpeg install progress out of its goroutine, so
 	// the log updates while the archive downloads and extracts.
 	installLogs      chan string
@@ -593,6 +598,7 @@ func (m *Model) applySnapshot(job format.Job) {
 		m.markDirty()
 		if previous != job.Status {
 			m.onStatusChange(job)
+			m.trackBatch(previous, job.Status)
 		}
 		break
 	}
@@ -1410,6 +1416,7 @@ func (m *Model) cancelJob() tea.Cmd {
 	job.Speed = ""
 	job.ETA = ""
 	m.manager.Cancel(job.UID)
+	m.clearBatchIfIdle()
 	m.markDirty()
 	m.refreshDerived()
 	return nil
@@ -1456,6 +1463,7 @@ func (m *Model) deleteJob() {
 	m.manager.Remove(job.UID)
 	index := m.focus
 	m.jobs = append(m.jobs[:index], m.jobs[index+1:]...)
+	m.clearBatchIfIdle()
 	m.focus = clampFocus(index, m.jobs)
 	m.fmtCursor = 0
 	m.markDirty()
