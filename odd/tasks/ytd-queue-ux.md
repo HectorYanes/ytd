@@ -62,7 +62,7 @@ the filter query across restarts.
 | T1 | S1, S5 | inline | done | e4e9937 |
 | T2 | S2, S5 | inline | done | 4d96265 |
 | T3 | S3, S5 | inline | done | b288831 |
-| T4 | S4, S5 | inline | done | this slice |
+| T4 | S4, S5 | inline | done | 4122c9e |
 
 ## Log
 
@@ -132,3 +132,7 @@ the filter query across restarts.
   two-download finish once, failure reporting, cancel reset, pause/no-alert,
   manager busy guard); README queue-UX bullet. Focused and full `go test ./...`,
   `go vet ./...`, `gofmt -l .` pass. Risk: none.
+- **L8** (T4 closure): work units on `feat/queue-ux`: `e4e9937` (T1),
+  `4d96265` (T2), `b288831` (T3), `4122c9e` (T4). Final checks on the feature
+  branch: `go test ./...`, `go vet ./...`, `gofmt -l .` all clean. No push or PR
+  opened; next step is the user's delivery decision.
