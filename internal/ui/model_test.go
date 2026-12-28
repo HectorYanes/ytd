@@ -280,7 +280,7 @@ func TestExplorerShowsVideosAboveAndMuxedBelow(t *testing.T) {
 	}
 
 	view := model.View()
-	if lineContaining(view, "╭─ videos") == "" {
+	if lineContaining(view, "╭─ videos") == "" && lineContaining(view, "╭─ › videos") == "" {
 		t.Errorf("no video table:\n%s", view)
 	}
 	if lineContaining(view, "╭─ muxed") == "" {
@@ -310,7 +310,7 @@ func TestEnterPicksAVideoThenShowsTheCompatibleAudio(t *testing.T) {
 	if job.AudioID != "140" {
 		t.Errorf("audio = %q, want the compatible default 140", job.AudioID)
 	}
-	if lineContaining(model.View(), "╭─ audio") == "" {
+	if lineContaining(model.View(), "╭─ audio") == "" && lineContaining(model.View(), "╭─ › audio") == "" {
 		t.Error("the top table is not titled audio")
 	}
 }
@@ -1057,7 +1057,13 @@ func TestPanelsAreBorderedAndTheLogIsVertical(t *testing.T) {
 	analyzedRow(t, model, "https://example.test/a")
 
 	view := model.View()
-	queueBox := lineContaining(view, "╭─ queue")
+	queueBox := ""
+	for _, line := range strings.Split(view, "\n") {
+		if strings.Contains(line, "╭─") && strings.Contains(line, "queue") {
+			queueBox = line
+			break
+		}
+	}
 	if queueBox == "" {
 		t.Fatalf("no queue box:\n%s", view)
 	}

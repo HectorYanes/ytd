@@ -212,12 +212,16 @@ func (m *Model) headerView() string {
 			leftWidth += 2
 		}
 		start := leftWidth
+		label := " " + tab.label
 		if tab.page == m.page {
-			parts = append(parts, activeTabStyle.Render(tab.label))
-		} else {
-			parts = append(parts, headerStyle.Render(tab.label))
+			label = "›" + tab.label
 		}
-		leftWidth += lipgloss.Width(tab.label)
+		if tab.page == m.page {
+			parts = append(parts, activeTabStyle.Render(label))
+		} else {
+			parts = append(parts, headerStyle.Render(label))
+		}
+		leftWidth += lipgloss.Width(label)
 		m.hit.tabs[tab.page] = [2]int{start, leftWidth}
 	}
 
@@ -282,6 +286,7 @@ func boxLines(title string, body []string, width int, focused bool) []string {
 	style := borderIdle
 	if focused {
 		style = borderFocus
+		title = "› " + title
 	}
 	title = truncate(title, max(1, width-6))
 	prefix := "╭─ " + title + " "
@@ -383,8 +388,9 @@ func queueHeader(cols []queueColumn) string {
 // queuePanel renders the column header plus up to rows rows, scrolled so the
 // focused job stays visible.
 func (m *Model) queuePanel(rows int) ([]string, panelHit) {
-	cols := queueColumns(m.panelInner())
-	body := []string{dimStyle.Render(queueHeader(cols))}
+	inner := m.panelInner()
+	cols := queueColumns(max(1, inner-2))
+	body := []string{dimStyle.Render("  " + queueHeader(cols))}
 	window := panelHit{}
 	if rows <= 0 {
 		return body, window
@@ -459,13 +465,18 @@ func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused 
 			cells[position] = job.SizeLabel()
 		}
 	}
+	marker := "  "
+	if focused {
+		marker = "› "
+	}
+	inner := m.panelInner()
 	raw := joinCells(widths, cells)
 	if focused {
 		style := cursorOffStyle
 		if m.area == areaQueue {
 			style = cursorOnStyle
 		}
-		return style.Render(padRight(raw, m.panelInner()))
+		return style.Render(padRight(marker+raw, inner))
 	}
 	parts := make([]string, len(cols))
 	for position, column := range cols {
@@ -478,7 +489,7 @@ func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused 
 		}
 		parts[position] = text
 	}
-	return truncateANSI(strings.Join(parts, " "), m.panelInner())
+	return truncateANSI(marker+strings.Join(parts, " "), inner)
 }
 
 // speedText keeps the number and unit; the column title already says velocidad.
@@ -502,20 +513,37 @@ func statusCell(job format.Job, width int) string {
 		return format.StatusLabel(job.Status, job.Percent)
 	}
 	whole := clamp(int(job.Percent+0.5), 0, 100)
-	barWidth := max(4, width-6)
-	filled := barWidth * whole / 100
-	// Below ten percent a whole number would sit on "0%" for a long while on a
-	// big or slow transfer, which reads as a stuck download; the tenth shows the
-	// movement without widening the cell.
 	label := fmt.Sprintf("%4.0f%%", float64(whole))
 	if job.Percent < 9.95 {
 		label = fmt.Sprintf("%4.1f%%", math.Max(0, job.Percent))
 	}
-	bar := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled) + label
-	if job.Status == format.Paused && job.PartTotal > 0 {
-		return bar + fmt.Sprintf(" p%d/%d", job.PartCurrent, job.PartTotal)
+	if job.Status == format.Paused {
+		part := ""
+		if job.PartTotal > 0 {
+			part = fmt.Sprintf(" p%d/%d", job.PartCurrent, job.PartTotal)
+		}
+		if part != "" {
+			if text := "pausada" + part; len([]rune(text)) <= width {
+				return text
+			}
+		}
+		compact := fmt.Sprintf("%d%%", whole)
+		if job.Percent < 9.95 {
+			compact = fmt.Sprintf("%.1f%%", math.Max(0, job.Percent))
+		}
+		for _, pct := range []string{label, " " + compact, compact} {
+			if text := "pausada" + pct; len([]rune(text)) <= width {
+				return text
+			}
+		}
+		if len([]rune(compact)) > width {
+			return string([]rune(compact)[:max(0, width)])
+		}
+		return compact
 	}
-	return bar
+	barWidth := max(4, width-6)
+	filled := barWidth * whole / 100
+	return strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled) + label
 }
 
 // ---------------------------------------------------------------------------
@@ -709,8 +737,14 @@ func (m *Model) subtitleTable(rows int) ([]string, panelHit) {
 				selected = job.SubtitleLang == m.visibleSubs[index-1].Lang
 			}
 		}
+		focused := index == m.subtitleCursor
 		mark := "   "
-		if selected {
+		switch {
+		case focused && selected:
+			mark = "›● "
+		case focused:
+			mark = "›  "
+		case selected:
 			mark = " ● "
 		}
 		if index == 0 {
@@ -760,8 +794,9 @@ func (m *Model) muxedPanel(rows int) ([]string, panelHit) {
 // formatTable renders a column header plus up to rows rows, scrolled so the
 // cursor stays visible.
 func (m *Model) formatTable(builder columnBuilder, entries []format.Fmt, cursor, rows int, active bool, empty string) ([]string, panelHit) {
-	cols := builder(m.panelInner())
-	body := []string{dimStyle.Render(formatHeader(cols))}
+	inner := m.panelInner()
+	cols := builder(max(1, inner-2))
+	body := []string{dimStyle.Render("  " + formatHeader(cols))}
 	window := panelHit{}
 	if rows <= 0 {
 		return body, window
@@ -804,12 +839,17 @@ func (m *Model) formatRow(cols []colSpec, candidate format.Fmt, cursor, active b
 		raw[i] = padRight(truncate(values[c.key], c.width), c.width)
 	}
 	plain := strings.Join(raw, " ")
+	marker := "  "
+	if cursor {
+		marker = "› "
+	}
+	inner := m.panelInner()
 	if cursor {
 		style := cursorOffStyle
 		if active {
 			style = cursorOnStyle
 		}
-		return style.Render(padRight(plain, m.panelInner()))
+		return style.Render(padRight(marker+plain, inner))
 	}
 	parts := make([]string, len(cols))
 	for i, c := range cols {
@@ -819,7 +859,7 @@ func (m *Model) formatRow(cols []colSpec, candidate format.Fmt, cursor, active b
 		}
 		parts[i] = text
 	}
-	return truncateANSI(strings.Join(parts, " "), m.panelInner())
+	return truncateANSI(marker+strings.Join(parts, " "), inner)
 }
 
 func (m *Model) formatValues(candidate format.Fmt) map[string]string {
