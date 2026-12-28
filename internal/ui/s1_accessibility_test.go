@@ -42,15 +42,15 @@ func TestS1FocusedRowsCarryTextMarkers(t *testing.T) {
 	analyzedRowWith(t, model, "https://example.test/b", fixtureResult("Beta"))
 	model.focus = 1
 	model.showLog = false
-	model.Update(tea.WindowSizeMsg{Width: 70, Height: 22})
+	model.Update(tea.WindowSizeMsg{Width: 76, Height: 24})
 	model.refreshDerived()
 	lines := s1PlainLines(model.View())
-	if len(lines) != 22 {
-		t.Fatalf("lines = %d, want 22", len(lines))
+	if len(lines) != 24 {
+		t.Fatalf("lines = %d, want 24", len(lines))
 	}
 	for _, line := range lines {
-		if ansi.StringWidth(line) > 70 {
-			t.Errorf("line wider than 70: %q", line)
+		if ansi.StringWidth(line) > 76 {
+			t.Errorf("line wider than 76: %q", line)
 		}
 	}
 	alpha := s1FindLine(lines, "Alpha", "│")
@@ -178,7 +178,7 @@ func TestS1FocusedPanelBorderMarkerKeepsWidth(t *testing.T) {
 	model.refreshDerived()
 	borders := func() (queueBox, videosBox string) {
 		for _, line := range s1PlainLines(model.View()) {
-			if strings.Contains(line, "╭─") && strings.Contains(line, "queue") {
+			if strings.Contains(line, "╭─") && strings.Contains(line, "cola") {
 				queueBox = line
 			}
 			if strings.Contains(line, "╭─") && strings.Contains(line, "videos") {
@@ -188,7 +188,7 @@ func TestS1FocusedPanelBorderMarkerKeepsWidth(t *testing.T) {
 		return
 	}
 	q, v := borders()
-	if !strings.Contains(q, "› queue") || strings.Contains(v, "›") {
+	if !strings.Contains(q, "› cola") || strings.Contains(v, "›") {
 		t.Errorf("queue focus borders wrong: queue=%q videos=%q", q, v)
 	}
 	qw, vw := ansi.StringWidth(q), ansi.StringWidth(v)

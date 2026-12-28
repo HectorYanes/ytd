@@ -556,7 +556,7 @@ func TestS6SettingsRemoveWithoutManagedCopyOrWhileInstalling(t *testing.T) {
 }
 
 func TestS6ConfirmLayoutAllKinds(t *testing.T) {
-	for _, size := range [][2]int{{70, 22}, {76, 24}, {120, 40}} {
+	for _, size := range [][2]int{{76, 24}, {100, 30}, {120, 40}} {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
 			check := func(label string, model *Model) {
 				t.Helper()

@@ -8,7 +8,7 @@ import (
 )
 
 func TestS5AlertTextUnchanged(t *testing.T) {
-	if terminalAlertText != "\a\x1b]9;ytd: downloads finished\a" {
+	if terminalAlertText != "\a\x1b]9;ytd: descargas finalizadas\a" {
 		t.Fatalf("terminalAlertText = %q", terminalAlertText)
 	}
 }
@@ -32,12 +32,12 @@ func TestS5DisableBellSuppressesFailureAlertButKeepsWarnLogAndNotice(t *testing.
 	if *alerts != 0 {
 		t.Fatalf("failure alert count = %d, want 0", *alerts)
 	}
-	if model.notice != "Batch finished: 0 done, 1 failed." {
+	if model.notice != "Lote terminado: 0 listo(s), 1 fallido(s)." {
 		t.Errorf("notice = %q", model.notice)
 	}
 	warned := false
 	for _, entry := range model.logLines {
-		if entry.level == "warn" && strings.Contains(entry.text, "Batch finished: 0 done, 1 failed.") {
+		if entry.level == "warn" && strings.Contains(entry.text, "Lote terminado: 0 listo(s), 1 fallido(s).") {
 			warned = true
 		}
 	}

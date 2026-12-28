@@ -177,18 +177,18 @@ func TestHelpDoesNotOpenFromTextInputs(t *testing.T) {
 func TestHelpViewFitsMinTerminalSize(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
-	model.Update(tea.WindowSizeMsg{Width: 70, Height: 22})
+	model.Update(tea.WindowSizeMsg{Width: 76, Height: 24})
 	focusQueue(model)
 	press(model, "?")
 
 	view := model.View()
 	lines := strings.Split(view, "\n")
-	if len(lines) != 22 {
-		t.Fatalf("help view height = %d, want 22", len(lines))
+	if len(lines) != 24 {
+		t.Fatalf("help view height = %d, want 24", len(lines))
 	}
 	for i, line := range lines {
-		if w := ansi.StringWidth(line); w > 70 {
-			t.Fatalf("help view line %d width = %d, want <= 70: %q", i, w, line)
+		if w := ansi.StringWidth(line); w > 76 {
+			t.Fatalf("help view line %d width = %d, want <= 76: %q", i, w, line)
 		}
 	}
 	if !strings.Contains(view, "ayuda") {

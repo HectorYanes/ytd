@@ -295,11 +295,12 @@ func TestS8ProbeMarkDirtyPathsArmFlush(t *testing.T) {
 	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	assertArmed(t, "key x", m, cmd)
 
-	// Delete row.
+	// Delete row (S6 requires confirmation).
 	m = newModel(t, Options{StatePath: statePath(t, "del"), Seed: []format.Job{*format.NewJob(1, "https://example.test/a")}})
 	m.dirty, m.flushScheduled = false, false
 	focusQueue(m)
-	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	assertArmed(t, "delete", m, cmd)
 
 	// Reorder.

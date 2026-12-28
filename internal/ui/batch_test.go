@@ -240,12 +240,12 @@ func TestBatchAlertDisabledSkipsEmitButKeepsLogAndNotice(t *testing.T) {
 	if *alerts != 0 {
 		t.Fatalf("batch alert count = %d, want 0 when bell is disabled", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 1 done.") {
+	if !strings.Contains(model.notice, "Lote terminado: 1 listo(s).") {
 		t.Errorf("notice = %q, want the batch result", model.notice)
 	}
 	entryOK := false
 	for _, entry := range model.logLines {
-		if entry.level == "ok" && strings.Contains(entry.text, "Batch finished: 1 done.") {
+		if entry.level == "ok" && strings.Contains(entry.text, "Lote terminado: 1 listo(s).") {
 			entryOK = true
 		}
 	}

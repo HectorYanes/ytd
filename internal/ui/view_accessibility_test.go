@@ -248,7 +248,7 @@ func TestFocusedPanelBorderShowsTitleMarker(t *testing.T) {
 	model.refreshDerived()
 
 	view := model.View()
-	queueBox := lineContaining(view, "queue")
+	queueBox := lineContaining(view, "cola")
 	if queueBox == "" {
 		t.Fatalf("queue box not found:\n%s", view)
 	}

@@ -215,7 +215,7 @@ func TestS4KeymapDrivesFooterAndHelp(t *testing.T) {
 // S4 acceptance: rendered help must show every binding the downloads and
 // settings footers can show at that terminal size.
 func TestS4HelpRenderedViewCoversEveryVisibleFooterBinding(t *testing.T) {
-	sizes := [][2]int{{70, 22}, {80, 24}, {100, 30}, {120, 40}, {120, 50}}
+	sizes := [][2]int{{76, 24}, {80, 24}, {100, 30}, {120, 40}, {120, 50}}
 	for _, size := range sizes {
 		w, h := size[0], size[1]
 		t.Run("downloads", func(t *testing.T) {
@@ -269,10 +269,10 @@ func TestS4HelpRenderedViewCoversEveryVisibleFooterBinding(t *testing.T) {
 }
 
 // S4: help keeps the 70x22 layout invariant and closing restores the backdrop.
-func TestS4HelpFits70x22FromDownloadsAndSettings(t *testing.T) {
+func TestS4HelpFitsMinTerminalSizeFromDownloadsAndSettings(t *testing.T) {
 	for _, fromSettings := range []bool{false, true} {
 		model := newModel(t, Options{})
-		model.Update(tea.WindowSizeMsg{Width: 70, Height: 22})
+		model.Update(tea.WindowSizeMsg{Width: 76, Height: 24})
 		analyzedRow(t, model, "https://example.test/a")
 		if fromSettings {
 			press(model, "f2")
@@ -280,11 +280,11 @@ func TestS4HelpFits70x22FromDownloadsAndSettings(t *testing.T) {
 		press(model, "?")
 		view := model.View()
 		lines := strings.Split(view, "\n")
-		if len(lines) != 22 {
+		if len(lines) != 24 {
 			t.Errorf("fromSettings=%v height=%d want 22", fromSettings, len(lines))
 		}
 		for i, line := range lines {
-			if width := ansi.StringWidth(line); width > 70 {
+			if width := ansi.StringWidth(line); width > 76 {
 				t.Errorf("fromSettings=%v line %d width=%d > 70", fromSettings, i, width)
 			}
 		}

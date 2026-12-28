@@ -24,12 +24,12 @@ func TestCompletedPathMissingSelectionLogsAndNotifies(t *testing.T) {
 	if _, ok := model.completedPath(); ok {
 		t.Fatal("expected no completed path")
 	}
-	if got := model.noticeText(); got != "aviso: Nothing selected." {
+	if got := model.noticeText(); got != "aviso: Nada seleccionado." {
 		t.Fatalf("notice = %q, want aviso-prefixed missing selection", got)
 	}
 	found := false
 	for _, entry := range model.logLines {
-		if entry.text == "Nothing selected." {
+		if entry.text == "Nada seleccionado." {
 			found = true
 			break
 		}

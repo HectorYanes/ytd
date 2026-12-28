@@ -1086,8 +1086,8 @@ func TestPanelsAreBorderedAndTheLogIsVertical(t *testing.T) {
 	analyzedRow(t, model, "https://example.test/a")
 
 	view := model.View()
-	queueBox := lineContaining(view, "╭─ cola")
-	if queueBox == "" {
+	queueBox := lineContaining(view, "cola")
+	if queueBox == "" || !strings.Contains(queueBox, "╭─") {
 		t.Fatalf("no queue box:\n%s", view)
 	}
 	if !strings.Contains(queueBox, "╭─ registro") {
