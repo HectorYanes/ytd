@@ -55,7 +55,7 @@ func TestEditorWarnsAboutMissingFFmpeg(t *testing.T) {
 	model.ffmpeg = ""
 	analyzedRow(t, model, "https://example.test/a")
 
-	model.editor = newEditor(model.jobs[0], model.mergeFormat)
+	model.editor = newEditor(model.jobs[0], model.mergeFormat, false, "")
 	model.editor.showBad = true
 	model.editor.rebuild()
 	for index, candidate := range model.editor.video {

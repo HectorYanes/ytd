@@ -62,11 +62,12 @@ func AnalyzeCommand(prefix []string, url string, flat bool) []string {
 // DownloadCommand builds the download invocation. `-f` is only added when the
 // row has an explicit choice, so the user's yt-dlp config still decides
 // otherwise.
-func DownloadCommand(prefix []string, job format.Job, outDir string) []string {
+func DownloadCommand(prefix []string, job format.Job, outDir string, subs SubtitleConfig) []string {
 	cmd := append([]string{}, prefix...)
 	if selector := job.Selector(); selector != "" {
 		cmd = append(cmd, "-f", selector)
 	}
+	cmd = append(cmd, SubtitleArgs(job, subs)...)
 	return append(cmd, "-P", "home:"+outDir, "--newline", job.URL)
 }
 
@@ -84,13 +85,37 @@ var neutralPostprocessors = []string{
 // NeutralDownloadCommand is DownloadCommand for a machine without ffmpeg. The
 // selector is honored, but merge, remux and embed are disabled; callers use it
 // only when a single stream does not need ffmpeg anyway.
-func NeutralDownloadCommand(prefix []string, job format.Job, outDir string) []string {
+func NeutralDownloadCommand(prefix []string, job format.Job, outDir string, subs SubtitleConfig) []string {
 	cmd := append([]string{}, prefix...)
 	if selector := job.Selector(); selector != "" {
 		cmd = append(cmd, "-f", selector)
 	}
 	cmd = append(cmd, neutralPostprocessors...)
+	// neutralPostprocessors includes --no-embed-subs; for sidecar downloads we
+	// still want the subtitle file, but never embedding.
+	if subs.Enabled && strings.TrimSpace(job.SubtitleLang) != "" && subs.Mode != "embed" {
+		cmd = append(cmd, SubtitleArgs(job, subs)...)
+	}
 	return append(cmd, "-P", "home:"+outDir, "--newline", job.URL)
+}
+
+// SubtitleConfig controls subtitle download behavior.
+type SubtitleConfig struct {
+	Enabled bool
+	Mode    string // "sidecar" or "embed"
+}
+
+// SubtitleArgs returns yt-dlp args for the selected subtitle, if any.
+func SubtitleArgs(job format.Job, cfg SubtitleConfig) []string {
+	if !cfg.Enabled || strings.TrimSpace(job.SubtitleLang) == "" {
+		return nil
+	}
+	lang := strings.TrimSpace(job.SubtitleLang)
+	args := []string{"--write-subs", "--write-auto-subs", "--sub-langs", lang, "--sub-format", "srt/best", "--convert-subs", "srt"}
+	if cfg.Mode == "embed" {
+		args = append(args, "--embed-subs")
+	}
+	return args
 }
 
 // StreamCommand downloads one explicit format id with every ffmpeg
