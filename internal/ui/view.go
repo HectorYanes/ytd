@@ -39,6 +39,34 @@ const (
 	minLogHeight = 24
 )
 
+func (m *Model) tooSmallView() string {
+	msg := truncateANSI("terminal demasiado chico", m.width)
+	hint := truncateANSI(fmt.Sprintf("mínimo %dx%d · q salir", minLogWidth, minLogHeight), m.width)
+	lines := make([]string, m.height)
+	for i := range lines {
+		lines[i] = padRight("", m.width)
+	}
+	switch {
+	case m.height <= 0:
+		return ""
+	case m.height == 1:
+		lines[0] = padRight(msg, m.width)
+	default:
+		mid := m.height / 2
+		msgRow := mid - 1
+		hintRow := mid
+		if msgRow < 0 {
+			msgRow = 0
+			hintRow = min(1, m.height-1)
+		}
+		lines[msgRow] = padRight(msg, m.width)
+		if hintRow != msgRow {
+			lines[hintRow] = padRight(hint, m.width)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // contentWidth is the main column's width, excluding the vertical log panel.
 func (m *Model) contentWidth() int {
 	if m.bodyWidth > 0 {
@@ -53,14 +81,17 @@ func (m *Model) panelInner() int { return max(8, m.contentWidth()-2) }
 // View renders the whole screen: a header, a URL field, and a body split
 // between the queue/format explorer and, when open, a vertical log panel.
 func (m *Model) View() string {
+	if m.width <= 0 {
+		return ""
+	}
+	if m.width < minLogWidth || m.height < minLogHeight {
+		return m.tooSmallView()
+	}
 	if m.confirm != nil {
 		return m.confirmView()
 	}
 	if m.editor != nil {
 		return m.editorView()
-	}
-	if m.width <= 0 {
-		return ""
 	}
 	if m.showHelp {
 		return m.helpView()

@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"ytd/internal/format"
 	"ytd/internal/store"
@@ -186,9 +187,10 @@ type Model struct {
 	noticeKind noticeKind
 	noticeAt   time.Time
 
-	manager *ytdlp.Manager
-	store   *store.Store
-	dirty   bool
+	manager        *ytdlp.Manager
+	store          *store.Store
+	dirty          bool
+	flushScheduled bool
 	// batch tracks the downloads currently in progress so the last completion
 	// can report how the batch went.
 	batchActive bool
@@ -475,11 +477,12 @@ type noticeExpired struct{ at time.Time }
 type flushMsg struct{}
 
 // flushCmd schedules the next queue write, mirroring the two-second interval the
-// Textual version used.
+// Textual version used. It only arms a tick while dirty work is pending.
 func (m *Model) flushCmd() tea.Cmd {
-	if m.store == nil {
+	if m.store == nil || !m.dirty || m.flushScheduled {
 		return nil
 	}
+	m.flushScheduled = true
 	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return flushMsg{} })
 }
 
@@ -557,17 +560,22 @@ func (m *Model) analyzeCmd(uid int, url string) tea.Cmd {
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	before := m.noticeAt
 	model, cmd := m.update(msg)
+	out := model.(*Model)
 	// notify() stamps the notice with a fresh timestamp; only then does the
 	// footer need its expiry timer. Comparing the stamp here covers every key
 	// handler and the settings page, and keeps unrelated updates (progress
 	// snapshots, resizes) from arming extra ticks.
-	if m.notice != "" && !m.noticeAt.Equal(before) {
-		cmd = tea.Batch(cmd, m.NoticeCmd())
+	if out.notice != "" && !out.noticeAt.Equal(before) {
+		cmd = tea.Batch(cmd, out.NoticeCmd())
 	}
-	return model, cmd
+	if flush := out.flushCmd(); flush != nil {
+		cmd = tea.Batch(cmd, flush)
+	}
+	return out, cmd
 }
 
-// update dispatches one message; Update wraps it to arm the notice timer.
+// update dispatches one message; Update wraps it to arm the notice timer and
+// flush scheduling.
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch typed := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -603,8 +611,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case flushMsg:
+		m.flushScheduled = false
 		m.flushQueue()
-		return m, m.flushCmd()
+		return m, nil
 
 	case tea.KeyMsg:
 		if typed.String() == "ctrl+c" {
@@ -1965,7 +1974,6 @@ func (m *Model) toggleLog() {
 		return
 	}
 	if !m.logFits() {
-		m.notify(fmt.Sprintf("El registro necesita al menos %dx%d.", minLogWidth, minLogHeight))
 		return
 	}
 	m.showLog = true
@@ -2046,11 +2054,13 @@ func clamp(value, low, high int) int {
 }
 
 func truncate(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
+	if limit <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(text) <= limit {
 		return text
 	}
-	return string(runes[:max(1, limit-1)]) + "…"
+	return ansi.Truncate(text, limit, "…")
 }
 
 func firstNonEmpty(values ...string) string {
