@@ -638,7 +638,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
 	view := model.View()
-	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1920 x 1080", "quit"} {
+	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1920 x 1080", "salir"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view is missing %q:\n%s", want, view)
 		}
@@ -648,7 +648,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 func TestViewIsEmptyQueueSafe(t *testing.T) {
 	model := newModel(t, Options{})
 	view := model.View()
-	if !strings.Contains(view, "(empty") || !strings.Contains(view, "quit") {
+	if !strings.Contains(view, "(empty") || !strings.Contains(view, "salir") {
 		t.Errorf("empty queue view:\n%s", view)
 	}
 }

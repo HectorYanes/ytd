@@ -166,6 +166,10 @@ type Model struct {
 
 	editor *editor
 
+	// showHelp toggles the help modal. While open it traps every key except
+	// Esc and ?, which close it.
+	showHelp bool
+
 	// hit remembers the on-screen regions of the queue and format tables so mouse
 	// events land on the right row. It is recomputed on every render.
 	hit hitRegions
@@ -598,6 +602,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.handleKey(typed)
 	case tea.MouseMsg:
+		if m.showHelp {
+			return m, nil
+		}
 		return m, m.handleMouse(typed)
 	}
 	return m, nil
@@ -775,6 +782,9 @@ func pasteClipboardCmd() tea.Cmd {
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if m.editor != nil {
 		return m.handleEditorKey(msg)
+	}
+	if m.showHelp {
+		return m.handleHelpKey(msg)
 	}
 	if m.page == pageSettings {
 		return m.handleSettingsKey(msg)
@@ -994,11 +1004,21 @@ func (m *Model) cycleArea(forward bool) tea.Cmd {
 	return nil
 }
 
+func (m *Model) handleHelpKey(msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc", "?":
+		m.showHelp = false
+	}
+	return nil
+}
 func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 	key := msg.String()
 	switch key {
 	case "q":
 		return m.quit()
+	case "?":
+		m.showHelp = true
+		return nil
 	case "tab":
 		return m.cycleArea(true)
 	case "shift+tab":

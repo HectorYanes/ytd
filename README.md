@@ -117,30 +117,32 @@ ffmpeg is optional.
 | `y` | copy the path of a `completado` row |
 | `Ctrl+V` | paste the clipboard into the focused field (URL bar, filter or output folder) |
 | `↓` / `Tab` | leave the URL bar, enter the queue |
-| `↑` `↓` `k` `j` | move through the queue |
+| `↑` `↓` `k` `j` | move |
+| `PgUp` `PgDn` | move by page |
+| `Home` `End` `g` `G` | jump to start/end |
+| `Shift+↑` / `Shift+↓` | reorder the queue row to change download priority |
 | `e` | analyze the row; on an analyzed row, edit its streams |
-| `v` / `a` | take the explorer's current row as video / audio-only |
 | `d` | download the focused row |
 | `s` | download every loaded, failed or cancelled row |
+| `Space` | pause/resume the focused row |
 | `x` | cancel the focused download |
-| `delete` | remove the row (cancelling it if needed) |
+| `Delete` / `Backspace` | remove the row |
 | `c` | show only streams compatible with the merge container |
 | `r` | reset the choice to the recommended streams |
 | `f` | filter the explorer (`1080`, `av1`, `opus`, `muxed`…) |
 | `/` | filter the queue (title, uploader, URL, status) |
-| `Shift+↑` / `Shift+↓` | reorder the queue row to change download priority |
-| `i` / `o` / `h` / `p` | cycle kind, cycle ext, toggle HLS, only sized |
+| `o` / `h` / `p` | cycle container, toggle HLS, only sized |
 | `l` | show or hide the log |
+| `?` | open help |
 | `F2` / click `Ajustes` | open the settings page |
 | `F1` / click `Descargas` | back to the queue |
 | `q` | quit (`Ctrl+C` works everywhere) |
 
-In the editor: `Tab` switches video/audio, `↑↓` move, `i` reveals incompatible
+In the editor: `Tab` switches video/audio/subtitles, `↑↓` move, `i` reveals incompatible
 streams, `Enter` applies, `Esc` cancels.
 
-In `Ajustes`: `↑↓` choose a setting, `Enter` edits the output folder, opens the
-browser list, or installs `ffmpeg`; `d` removes the managed `ffmpeg` copy; `Esc`
-cancels (or stops a running install); `F1` returns to the queue.
+In `Ajustes`: `↑↓` choose a setting, `Enter` edits/chooses, `d` removes the managed
+`ffmpeg` copy, `Esc` cancels (or stops a running install), `?` opens help, `F1` returns to the queue.
 
 ## Settings
 

@@ -59,6 +59,9 @@ func (m *Model) View() string {
 	if m.width <= 0 {
 		return ""
 	}
+	if m.showHelp {
+		return m.helpView()
+	}
 	if m.page == pageSettings {
 		return m.settingsView()
 	}
@@ -951,27 +954,31 @@ func cellsOf(line []rune) int {
 
 func (m *Model) footerView() string {
 	if m.page == pageSettings {
-		segments := []string{"F1 descargas", "↑↓ mover", "enter editar", "d quitar"}
-		tail := "q salir"
-		switch m.settings.mode {
-		case settingsEditOutDir:
-			segments = []string{"enter aplicar", "esc cancelar"}
-			tail = ""
-		case settingsPickBrowser:
-			segments = []string{"↑↓ mover", "enter elegir", "esc cancelar"}
-			tail = ""
+		segs, tail := settingsFooterBindings(m.settings.mode, m.ffmpegInstalling)
+		segments := make([]string, 0, len(segs))
+		for _, b := range segs {
+			segments = append(segments, b.footer())
 		}
-		if m.ffmpegInstalling {
-			segments = []string{"esc cancelar"}
-			tail = ""
+		tailStr := ""
+		if len(tail) > 0 {
+			parts := make([]string, 0, len(tail))
+			for _, b := range tail {
+				parts = append(parts, b.footer())
+			}
+			tailStr = strings.Join(parts, " · ")
 		}
-		return m.footerLine(segments, tail)
+		return m.footerLine(segments, tailStr)
 	}
-	return m.footerLine([]string{
-		"tab pane", "↑↓ move", "shift+↑↓ reorder", "enter pick", "← back", "d download", "e edit",
-		"s start", "space pausa", "x cancel", "f filter", "/ queue filter",
-		"l log", "F2 ajustes",
-	}, "q quit")
+	segs := downloadsFooterBindings()
+	segments := make([]string, 0, len(segs))
+	for _, b := range segs {
+		segments = append(segments, b.footer())
+	}
+	tailParts := make([]string, 0, len(downloadsFooterTail()))
+	for _, b := range downloadsFooterTail() {
+		tailParts = append(tailParts, b.footer())
+	}
+	return m.footerLine(segments, strings.Join(tailParts, " · "))
 }
 
 // footerLine fits as many segments as the width allows and always keeps tail.
