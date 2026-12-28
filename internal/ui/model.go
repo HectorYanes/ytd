@@ -50,6 +50,8 @@ type Options struct {
 var (
 	containerOptions = []string{"all", "mp4", "webm", "m4a"}
 
+	// Styles use the adaptive palette (see colors.go). NO_COLOR is honored by
+	// lipgloss/termenv (Ascii profile strips SGR); we never force a color profile.
 	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(paletteSky)
 	dimStyle      = lipgloss.NewStyle().Faint(true).Foreground(paletteMuted)
 	errorStyle    = lipgloss.NewStyle().Foreground(paletteRose)

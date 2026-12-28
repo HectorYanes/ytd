@@ -11,6 +11,8 @@ import (
 	"ytd/internal/format"
 )
 
+// Styles use the adaptive palette (see colors.go). NO_COLOR is honored by
+// lipgloss/termenv (Ascii profile strips SGR); we never force a color profile.
 var statusStyles = map[format.Status]lipgloss.Style{
 	format.Loaded:      lipgloss.NewStyle().Foreground(paletteMauve),
 	format.Downloading: lipgloss.NewStyle().Foreground(paletteSky),
