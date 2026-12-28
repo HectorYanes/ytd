@@ -178,7 +178,7 @@ func (m *Model) View() string {
 		for len(entries) < bodyH-2 {
 			entries = append(entries, "")
 		}
-		box := boxLines("log", entries, logWidth, false)
+		box := boxLines("registro", entries, logWidth, false)
 		lines = append(lines, joinColumns(main, m.contentWidth(), box, bodyH)...)
 	} else {
 		lines = append(lines, main...)
@@ -258,7 +258,7 @@ func (m *Model) urlView() string {
 	case m.area == areaURL:
 		line = m.urlInput.View()
 	case m.urlInput.Value() == "":
-		line = "› paste a URL and press Enter"
+		line = "› pegá una URL y presioná Enter"
 	default:
 		line = "› " + m.urlInput.Value()
 	}
@@ -413,9 +413,9 @@ func (m *Model) queuePanel(rows int) ([]string, panelHit) {
 		position := start + offset
 		if position >= len(order) {
 			if offset == 0 && len(order) == 0 {
-				message := "  (empty) paste a URL above"
+				message := "  (vacía) pegá una URL arriba"
 				if strings.TrimSpace(m.queueFilterInput.Value()) != "" {
-					message = "  (no rows match the queue filter)"
+					message = "  (ninguna fila coincide con el filtro de la cola)"
 				}
 				body = append(body, dimStyle.Render(message))
 			} else {
@@ -429,16 +429,16 @@ func (m *Model) queuePanel(rows int) ([]string, panelHit) {
 	return body, window
 }
 
-// queuePanelTitle shows queue · N normally and queue · matches/total while the
+// queuePanelTitle shows cola · N normally and cola · matches/total while the
 // queue filter hides rows.
 func (m *Model) queuePanelTitle() string {
 	if len(m.jobs) == 0 {
-		return "queue"
+		return "cola"
 	}
 	if strings.TrimSpace(m.queueFilterInput.Value()) != "" {
-		return fmt.Sprintf("queue · %d/%d", len(m.queueView), len(m.jobs))
+		return fmt.Sprintf("cola · %d/%d", len(m.queueView), len(m.jobs))
 	}
-	return m.panelTitle("queue", len(m.jobs))
+	return m.panelTitle("cola", len(m.jobs))
 }
 
 func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused bool) string {
@@ -563,7 +563,7 @@ func (m *Model) queueFilterView() string {
 	} else if value := m.queueFilterInput.Value(); value != "" {
 		left = "/ " + value
 	} else {
-		left = dimStyle.Render("/ filter queue: title, channel, url…")
+		left = dimStyle.Render("/ filtrar cola: título, canal, url…")
 	}
 	count := fmt.Sprintf("%d/%d", len(m.queueView), len(m.jobs))
 	return truncateANSI(" "+left+"    "+dimStyle.Render(count), m.contentWidth())
@@ -583,9 +583,9 @@ func (m *Model) filterView() string {
 	} else if value := m.filterInput.Value(); value != "" {
 		left = "/ " + value
 	} else {
-		left = dimStyle.Render("/ filter: 1080, av1, opus…")
+		left = dimStyle.Render("/ filtrar: 1080, av1, opus…")
 	}
-	tags := fmt.Sprintf("ext:%s  sized:%s  hls:%s  compat:%s",
+	tags := fmt.Sprintf("ext:%s  tamaño:%s  hls:%s  compat:%s",
 		containerOptions[m.contIdx],
 		onOff(m.onlySize), onOff(!m.hideHLS), onOff(m.compatOnly))
 	return truncateANSI(" "+left+"    "+dimStyle.Render(tags), m.contentWidth())
@@ -593,9 +593,9 @@ func (m *Model) filterView() string {
 
 func onOff(on bool) string {
 	if on {
-		return accentStyle.Render("on")
+		return accentStyle.Render("sí")
 	}
-	return dimStyle.Render("off")
+	return dimStyle.Render("no")
 }
 
 // ---------------------------------------------------------------------------
@@ -638,7 +638,7 @@ func videoColumns(width int) []colSpec {
 		{"vcodec", "vcodec", 9},
 		{"fps", "fps", 4},
 		{"br", "br", 7},
-		{"size", "size", 8},
+		{"size", "tamaño", 8},
 	})
 }
 
@@ -648,7 +648,7 @@ func audioColumns(width int) []colSpec {
 		{"sel", "sel", 3},
 		{"acodec", "acodec", 9},
 		{"br", "br", 7},
-		{"size", "size", 8},
+		{"size", "tamaño", 8},
 	})
 }
 
@@ -661,7 +661,7 @@ func muxedColumns(width int) []colSpec {
 		{"acodec", "acodec", 9},
 		{"fps", "fps", 4},
 		{"br", "br", 7},
-		{"size", "size", 8},
+		{"size", "tamaño", 8},
 	})
 }
 
@@ -671,7 +671,7 @@ func (m *Model) videoPanelTitle() string {
 	if m.stage == stageAudio {
 		name = "audio"
 		if job := m.focusedJob(); job != nil && job.VideoID != "" {
-			name += " for " + job.VideoID
+			name += " para " + job.VideoID
 		}
 	}
 	if m.stage == stageSubtitle {
@@ -705,7 +705,7 @@ func (m *Model) formatsPanel(rows int) ([]string, panelHit) {
 		builder = audioColumns
 	}
 	return m.formatTable(builder, m.visible, m.fmtCursor, rows, m.area == areaFormats,
-		"(no formats match — adjust the filter)")
+		"(no hay formatos — ajustá el filtro)")
 }
 
 func (m *Model) subtitleTable(rows int) ([]string, panelHit) {
@@ -788,7 +788,7 @@ func (m *Model) subtitleTable(rows int) ([]string, panelHit) {
 // muxedPanel renders the progressive (video+audio) formats table.
 func (m *Model) muxedPanel(rows int) ([]string, panelHit) {
 	return m.formatTable(muxedColumns, m.muxed, m.muxedCursor, rows, m.area == areaMuxed,
-		"(no muxed formats)")
+		"(no hay formatos muxed)")
 }
 
 // formatTable renders a column header plus up to rows rows, scrolled so the
@@ -1008,10 +1008,10 @@ func (m *Model) footerView() string {
 		return m.footerLine(segments, tail)
 	}
 	return m.footerLine([]string{
-		"tab pane", "↑↓ move", "shift+↑↓ reorder", "enter pick", "← back", "d download", "e edit",
-		"s start", "space pausa", "x cancel", "f filter", "/ queue filter",
-		"l log", "F2 ajustes",
-	}, "q quit")
+		"tab panel", "↑↓ mover", "shift+↑↓ reordenar", "enter elegir", "← volver", "d descargar", "e editar",
+		"s iniciar", "space pausa", "x cancelar", "f filtrar", "/ filtrar cola",
+		"l registro", "F2 ajustes",
+	}, "q salir")
 }
 
 // footerLine fits as many segments as the width allows and always keeps tail.

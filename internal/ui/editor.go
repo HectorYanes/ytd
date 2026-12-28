@@ -238,12 +238,12 @@ func (m *Model) applyEditor() {
 			// useless, so drop it and wait for an explicit download instead of
 			// resuming behind the user's back.
 			m.manager.Remove(job.UID)
-			m.writeLog("dim", "selection changed on a paused row; press d to download "+job.Label(50))
+			m.writeLog("dim", "la selección cambió en una fila pausada; presioná d para descargar "+job.Label(50))
 			return
 		}
 		m.manager.Replace(*job)
 		m.showLog = true
-		m.writeLog("dim", "queued "+job.Label(50))
+		m.writeLog("dim", "encolado "+job.Label(50))
 		return
 	}
 	m.markDirty()
@@ -255,7 +255,7 @@ func (m *Model) editorView() string {
 	width := min(m.width-6, 76)
 	lines := []string{
 		titleStyle.Render(truncate(ed.job.Label(60), width)),
-		dimStyle.Render("container: " + firstNonEmpty(ed.merge, "yt-dlp default")),
+		dimStyle.Render("contenedor: " + firstNonEmpty(ed.merge, "predeterminado de yt-dlp")),
 		"",
 	}
 	side := func(name string, options []format.Fmt, cursor int, active bool) []string {
@@ -277,7 +277,7 @@ func (m *Model) editorView() string {
 			out = append(out, line)
 		}
 		if len(options) == 0 {
-			out = append(out, dimStyle.Render("  (none)"))
+			out = append(out, dimStyle.Render("  (ninguno)"))
 		}
 		return out
 	}
@@ -304,7 +304,7 @@ func (m *Model) editorView() string {
 			out = append(out, line)
 		}
 		if len(options) == 0 {
-			out = append(out, dimStyle.Render("  (none)"))
+			out = append(out, dimStyle.Render("  (ninguno)"))
 		}
 		return out
 	}
@@ -316,13 +316,13 @@ func (m *Model) editorView() string {
 		lines = append(lines, subSide("subtítulos", ed.subs, ed.subtitleSel, ed.side == editorSideSubtitle)...)
 	}
 
-	note := dimStyle.Render("compatible with the merge container")
+	note := dimStyle.Render("compatible con el contenedor de mezcla")
 	for _, candidate := range []*format.Fmt{ed.selectedVideo(), ed.selectedAudio()} {
 		if candidate == nil {
 			continue
 		}
 		if problem := format.CompatibilityNote(*candidate, ed.merge); problem != "" {
-			note = warnStyle.Render("⚠ " + problem + " — ffmpeg will re-encode")
+			note = warnStyle.Render("⚠ " + problem + " — ffmpeg va a recodificar")
 		}
 	}
 	if m.ffmpeg == "" && format.SelectionNeedsFFmpeg(ed.selectedVideo(), ed.selectedAudio(), ed.merge) {
@@ -330,7 +330,7 @@ func (m *Model) editorView() string {
 	}
 	lines = append(lines, "", note)
 	if video := ed.selectedVideo(); video != nil && video.Kind == format.Muxed {
-		lines = append(lines, dimStyle.Render("muxed stream — audio comes inside the video file"))
+		lines = append(lines, dimStyle.Render("stream muxed — el audio viene dentro del archivo de video"))
 	}
 	if ed.subtitlesOn {
 		mode := "descargar aparte (.srt)"
@@ -339,8 +339,12 @@ func (m *Model) editorView() string {
 		}
 		lines = append(lines, dimStyle.Render("subtítulo: "+mode))
 	}
+	showBad := "no"
+	if ed.showBad {
+		showBad = "sí"
+	}
 	lines = append(lines, dimStyle.Render(fmt.Sprintf(
-		"show incompatible: %v  (i) · tab switch · ↑↓ move · Enter apply · Esc cancel", ed.showBad)))
+		"mostrar incompatibles: %s  (i) · tab cambiar · ↑↓ mover · Enter aplicar · Esc cancelar", showBad)))
 
 	box := lipglossBox(strings.Join(lines, "\n"), width)
 	return placeCenter(box, m.width, m.height)

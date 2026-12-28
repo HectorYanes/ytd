@@ -167,7 +167,7 @@ func TestAddURLRejectsDuplicates(t *testing.T) {
 	if len(model.jobs) != 1 {
 		t.Fatalf("jobs = %d, want 1", len(model.jobs))
 	}
-	if !strings.Contains(model.notice, "already in the queue") {
+	if !strings.Contains(model.notice, "ya está en la cola") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }
@@ -525,7 +525,7 @@ func TestUnanalyzedRowAsksForAnalysisFirst(t *testing.T) {
 	if model.editor != nil {
 		t.Error("the editor opened on an unanalyzed row")
 	}
-	if !strings.Contains(model.notice, "Analyzing") {
+	if !strings.Contains(model.notice, "Analizando") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }
@@ -548,7 +548,7 @@ func TestPlaylistExpandsIntoOneRowPerEntry(t *testing.T) {
 	if model.jobs[1].Status != format.Error || !strings.Contains(model.jobs[1].Error, "private") {
 		t.Errorf("private row = %+v", model.jobs[1])
 	}
-	if !strings.Contains(model.notice, "2 rows") {
+	if !strings.Contains(model.notice, "2 filas") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }
@@ -595,7 +595,7 @@ func TestManagerSnapshotUpdatesTheRowAndLog(t *testing.T) {
 	}
 	found := false
 	for _, entry := range model.logLines {
-		if entry.level == "ok" && strings.Contains(entry.text, "done") {
+		if entry.level == "ok" && strings.Contains(entry.text, "listo") {
 			found = true
 		}
 	}
@@ -629,7 +629,7 @@ func TestCancelOnlyAppliesToDownloadingRows(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
 	press(model, "x")
-	if !strings.Contains(model.notice, "Nothing to cancel") {
+	if !strings.Contains(model.notice, "Nada para cancelar") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }
@@ -638,7 +638,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
 	view := model.View()
-	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1920 x 1080", "quit"} {
+	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1920 x 1080", "salir"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view is missing %q:\n%s", want, view)
 		}
@@ -648,7 +648,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 func TestViewIsEmptyQueueSafe(t *testing.T) {
 	model := newModel(t, Options{})
 	view := model.View()
-	if !strings.Contains(view, "(empty") || !strings.Contains(view, "quit") {
+	if !strings.Contains(view, "(vacía") || !strings.Contains(view, "salir") {
 		t.Errorf("empty queue view:\n%s", view)
 	}
 }
@@ -675,17 +675,17 @@ func TestLogPaneToggles(t *testing.T) {
 func TestLogHidesItselfOnASmallTerminal(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
-	if !strings.Contains(model.View(), "╭─ log") {
+	if !strings.Contains(model.View(), "╭─ registro") {
 		t.Fatalf("the log should be open at 120x40:\n%s", model.View())
 	}
 
 	model.Update(tea.WindowSizeMsg{Width: 70, Height: 22})
-	if strings.Contains(model.View(), "╭─ log") {
+	if strings.Contains(model.View(), "╭─ registro") {
 		t.Error("the log should hide when the terminal has no room for it")
 	}
 	press(model, "l")
 	press(model, "l")
-	if strings.Contains(model.View(), "╭─ log") {
+	if strings.Contains(model.View(), "╭─ registro") {
 		t.Error("toggling the log cannot force it into a terminal that is too small")
 	}
 }
@@ -796,7 +796,7 @@ func TestMissingDenoRuntimeIsReported(t *testing.T) {
 	// The machine running these tests may or may not have deno; assert that the
 	// log renders the warning when it is missing.
 	if model.jsRuntime == "" {
-		if !strings.Contains(model.View(), "deno runtime") {
+		if !strings.Contains(model.View(), "No se encontró deno") {
 			t.Error("the view should warn about the missing deno runtime")
 		}
 	}
@@ -991,7 +991,7 @@ func TestMainColumnKeepsOnlyThePanels(t *testing.T) {
 			t.Errorf("the repeated meta line is still rendered (%q):\n%s", gone, view)
 		}
 	}
-	for _, want := range []string{"queue · 1", "videos", "muxed"} {
+	for _, want := range []string{"cola · 1", "videos", "muxed"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view is missing %q:\n%s", want, view)
 		}
@@ -1057,17 +1057,11 @@ func TestPanelsAreBorderedAndTheLogIsVertical(t *testing.T) {
 	analyzedRow(t, model, "https://example.test/a")
 
 	view := model.View()
-	queueBox := ""
-	for _, line := range strings.Split(view, "\n") {
-		if strings.Contains(line, "╭─") && strings.Contains(line, "queue") {
-			queueBox = line
-			break
-		}
-	}
+	queueBox := lineContaining(view, "╭─ cola")
 	if queueBox == "" {
 		t.Fatalf("no queue box:\n%s", view)
 	}
-	if !strings.Contains(queueBox, "╭─ log") {
+	if !strings.Contains(queueBox, "╭─ registro") {
 		t.Errorf("the log is not a vertical panel beside the queue: %q", queueBox)
 	}
 	for _, want := range []string{"╭─ videos", "╭─ muxed", "╮", "╯", "│"} {
@@ -1134,7 +1128,7 @@ func TestRestoredDownloadIsQueuedAgain(t *testing.T) {
 	if model.jobs[0].Status != format.Loaded {
 		t.Errorf("an interrupted download must come back queued, status = %q", model.jobs[0].Status)
 	}
-	if !strings.Contains(model.logText(), "resuming 1") {
+	if !strings.Contains(model.logText(), "reanudando 1") {
 		t.Errorf("the interrupted download was not re-queued: %v", model.logLines)
 	}
 	waitManager(t, model)
@@ -1229,7 +1223,7 @@ func TestVideoAndMuxedTablesDropTheConstantColumns(t *testing.T) {
 			t.Errorf("the video table still shows %q: %q", unwanted, video)
 		}
 	}
-	for _, want := range []string{"res", "vcodec", "fps", "size"} {
+	for _, want := range []string{"res", "vcodec", "fps", "tamaño"} {
 		if !strings.Contains(video, want) {
 			t.Errorf("the video table lost %q: %q", want, video)
 		}
@@ -1818,7 +1812,7 @@ func TestEditorFormatChangeOnAPausedRowWaitsForDownload(t *testing.T) {
 	if got := spawn.count(); got != 1 {
 		t.Fatalf("spawned %d downloads before pressing d, want 1", got)
 	}
-	if strings.Contains(model.notice, "Already downloading") {
+	if strings.Contains(model.notice, "Ya se está descargando") {
 		t.Errorf("notice = %q", model.notice)
 	}
 
@@ -1834,7 +1828,7 @@ func TestEditorFormatChangeOnAPausedRowWaitsForDownload(t *testing.T) {
 	if second := spawn.command(1); !strings.Contains(second, "-f 399") || strings.Contains(second, "-f 137") {
 		t.Errorf("the new format never ran: %s", second)
 	}
-	if strings.Contains(model.notice, "Already downloading") {
+	if strings.Contains(model.notice, "Ya se está descargando") {
 		t.Errorf("notice after d = %q", model.notice)
 	}
 

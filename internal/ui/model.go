@@ -251,14 +251,14 @@ func New(options Options) *Model {
 	}
 
 	urlInput := textinput.New()
-	urlInput.Placeholder = "Paste a URL (or several, space separated) and press Enter"
+	urlInput.Placeholder = "Pegá una URL (o varias, separadas por espacio) y presioná Enter"
 	urlInput.Prompt = "› "
 	urlInput.CharLimit = 0
 	filterInput := textinput.New()
-	filterInput.Placeholder = "filter: 1080, av1, opus, muxed…"
+	filterInput.Placeholder = "filtrar: 1080, av1, opus, muxed…"
 	filterInput.Prompt = "/ "
 	queueFilterInput := textinput.New()
-	queueFilterInput.Placeholder = "filter queue: title, channel, url…"
+	queueFilterInput.Placeholder = "filtrar cola: título, canal, url…"
 	queueFilterInput.Prompt = "/ "
 	queueFilterInput.CharLimit = 0
 
@@ -327,7 +327,7 @@ func New(options Options) *Model {
 	if resolution, err := ytdlp.Resolve(); err == nil {
 		m.ytdlpOrigin = resolution.Origin
 	} else {
-		m.ytdlpOrigin = "missing — run ytd --update"
+		m.ytdlpOrigin = "falta — corré ytd --update"
 	}
 
 	m.manager = ytdlp.NewManager(m.outdir, m.maxConcurrent, func(job format.Job) {
@@ -374,13 +374,13 @@ func New(options Options) *Model {
 	if m.ffmpeg != "" {
 		m.writeLog("dim", fmt.Sprintf("ffmpeg: %s", m.ffmpeg))
 	} else {
-		m.writeLog("warn", "ffmpeg not found: ytd merges MP4 video+audio itself. WebM/MKV streams and metadata/thumbnail embedding still need ffmpeg.")
+		m.writeLog("warn", "ffmpeg no encontrado: ytd mezcla video+audio MP4 por su cuenta. Los streams WebM/MKV y los metadatos/miniatura todavía necesitan ffmpeg.")
 	}
 	if m.nativeMerge {
-		m.writeLog("warn", "YTD_NATIVE_MERGE is set: ytd merges MP4 video+audio in Go and skips metadata/thumbnail embedding.")
+		m.writeLog("warn", "YTD_NATIVE_MERGE está activado: ytd mezcla video+audio MP4 en Go y omite metadatos/miniatura.")
 	}
 	if m.jsRuntime == "" {
-		m.writeLog("warn", "No deno runtime found: YouTube will not list formats. Run ytd --update to install it.")
+		m.writeLog("warn", "No se encontró deno: YouTube no va a listar formatos. Corré ytd --update para instalarlo.")
 	}
 	if settingsWarning != "" {
 		m.writeLog("warn", settingsWarning)
@@ -390,7 +390,7 @@ func New(options Options) *Model {
 			m.writeLog("warn", restored.Warning)
 		}
 		if len(restored.Jobs) > 0 {
-			m.writeLog("dim", fmt.Sprintf("queue: %d row(s) restored", len(restored.Jobs)))
+			m.writeLog("dim", fmt.Sprintf("cola: %d fila(s) restauradas", len(restored.Jobs)))
 		}
 		if len(restored.Resume) > 0 {
 			resumable := make([]format.Job, 0, len(restored.Resume))
@@ -407,10 +407,10 @@ func New(options Options) *Model {
 				resumable = append(resumable, *job)
 			}
 			if queued := m.manager.Submit(resumable...); queued > 0 {
-				m.writeLog("dim", fmt.Sprintf("resuming %d download(s)", queued))
+				m.writeLog("dim", fmt.Sprintf("reanudando %d descarga(s)", queued))
 			}
 			if blocked > 0 {
-				m.writeLog("warn", fmt.Sprintf("%d resume(s) need ffmpeg (Ajustes → Complementos); not started.", blocked))
+				m.writeLog("warn", fmt.Sprintf("%d reanudación(es) necesitan ffmpeg (Ajustes → Complementos); no se iniciaron.", blocked))
 			}
 		}
 	}
@@ -489,7 +489,7 @@ func (m *Model) flushQueue() {
 	m.dirty = false
 	if err := m.store.Save(m.jobs); err != nil {
 		m.dirty = true
-		m.writeLog("warn", "queue: cannot save ("+err.Error()+")")
+		m.writeLog("warn", "cola: no se pudo guardar ("+err.Error()+")")
 	}
 }
 
@@ -633,13 +633,13 @@ func (m *Model) onStatusChange(job format.Job) {
 	switch job.Status {
 	case format.Downloading:
 		m.showLog = true
-		m.writeLog("dim", fmt.Sprintf("downloading %s", job.Label(60)))
+		m.writeLog("dim", fmt.Sprintf("descargando %s", job.Label(60)))
 	case format.Done:
-		m.writeLog("ok", fmt.Sprintf("done %s → %s", job.Label(60), job.Path))
+		m.writeLog("ok", fmt.Sprintf("listo %s → %s", job.Label(60), job.Path))
 	case format.Error:
-		m.writeLog("error", fmt.Sprintf("failed %s: %s", job.Label(40), job.Error))
+		m.writeLog("error", fmt.Sprintf("falló %s: %s", job.Label(40), job.Error))
 	case format.Cancelled:
-		m.writeLog("warn", fmt.Sprintf("cancelled %s", job.Label(60)))
+		m.writeLog("warn", fmt.Sprintf("cancelado %s", job.Label(60)))
 	}
 }
 
@@ -652,13 +652,13 @@ func (m *Model) applyAnalysis(msg analyzeMsg) tea.Cmd {
 		job.Status = format.Error
 		// The log wraps this in full; only the status cell is short.
 		job.Error = truncate(msg.err.Error(), 2000)
-		m.writeLog("error", fmt.Sprintf("could not analyze %s: %s", job.URL, job.Error))
-		m.notify("Could not analyze: " + job.Error)
+		m.writeLog("error", fmt.Sprintf("no se pudo analizar %s: %s", job.URL, job.Error))
+		m.notify("No se pudo analizar: " + job.Error)
 		m.refreshDerived()
 		return nil
 	}
 	if warning := lastLine(msg.result.Warnings); warning != "" {
-		m.writeLog("warn", "yt-dlp warned: "+truncate(warning, 150))
+		m.writeLog("warn", "yt-dlp avisó: "+truncate(warning, 150))
 	}
 	expanded := m.absorb(job, msg.result)
 	m.refreshDerived()
@@ -704,7 +704,7 @@ func (m *Model) expandPlaylist(job *format.Job, info format.Info) []tea.Cmd {
 	}
 	if len(entries) == 0 {
 		job.Status = format.Error
-		job.Error = "empty playlist"
+		job.Error = "lista vacía"
 		return nil
 	}
 	index := m.indexOf(job.UID)
@@ -730,7 +730,7 @@ func (m *Model) expandPlaylist(job *format.Job, info format.Info) []tea.Cmd {
 		switch entry.Availability {
 		case "private", "premium_only", "subscriber_only":
 			fresh.Status = format.Error
-			fresh.Error = fmt.Sprintf("unavailable (%s)", entry.Availability)
+			fresh.Error = fmt.Sprintf("no disponible (%s)", entry.Availability)
 		}
 		added = append(added, *fresh)
 	}
@@ -741,12 +741,12 @@ func (m *Model) expandPlaylist(job *format.Job, info format.Info) []tea.Cmd {
 	} else {
 		m.focus = clampFocus(m.focus, m.jobs)
 	}
-	title := firstNonEmpty(info.Title, "playlist")
-	m.writeLog("dim", fmt.Sprintf("playlist '%s': %d row(s)", title, len(added)))
+	title := firstNonEmpty(info.Title, "lista")
+	m.writeLog("dim", fmt.Sprintf("lista '%s': %d fila(s)", title, len(added)))
 	if len(added) > 0 {
-		m.notify(fmt.Sprintf("%d rows from %s", len(added), title))
+		m.notify(fmt.Sprintf("%d filas de %s", len(added), title))
 	} else {
-		m.notify("Nothing to add.")
+		m.notify("Nada para agregar.")
 	}
 	for _, element := range added {
 		if element.Status == format.Error {
@@ -1183,9 +1183,9 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 		m.compatOnly = !m.compatOnly
 		m.refreshVisible()
 		if m.compatOnly {
-			m.notify(fmt.Sprintf("Showing only %s-compatible formats.", m.containerLabel()))
+			m.notify(fmt.Sprintf("Mostrando solo formatos compatibles con %s.", m.containerLabel()))
 		} else {
-			m.notify("Showing all formats.")
+			m.notify("Mostrando todos los formatos.")
 		}
 	case "r":
 		if job := m.focusedJob(); job != nil {
@@ -1287,7 +1287,7 @@ func (m *Model) addURL(url string) []tea.Cmd {
 		return nil
 	}
 	if m.hasURL(url) {
-		m.notify("That URL is already in the queue.")
+		m.notify("Esa URL ya está en la cola.")
 		return nil
 	}
 	// A new URL is the user's next action: never leave it hidden behind a
@@ -1347,7 +1347,7 @@ func (m *Model) startEdit() tea.Cmd {
 		return nil
 	}
 	if !job.Analyzed() {
-		m.notify("Analyzing… press e again to edit this row.")
+		m.notify("Analizando… presioná e de nuevo para editar esta fila.")
 		if !m.pending[job.UID] {
 			m.pending[job.UID] = true
 			return m.analyzeCmd(job.UID, job.URL)
@@ -1385,11 +1385,11 @@ func (m *Model) openSubtitlePicker(uid int) {
 func (m *Model) download() tea.Cmd {
 	job := m.focusedJob()
 	if job == nil {
-		m.notify("Nothing selected.")
+		m.notify("Nada seleccionado.")
 		return nil
 	}
 	if job.Status == format.Downloading {
-		m.notify("Already downloading.")
+		m.notify("Ya se está descargando.")
 		return nil
 	}
 	m.ensureSelection(job)
@@ -1399,7 +1399,7 @@ func (m *Model) download() tea.Cmd {
 	}
 	if m.manager.Submit(*job) > 0 {
 		m.showLog = true
-		m.writeLog("dim", "queued "+job.Label(50))
+		m.writeLog("dim", "encolado "+job.Label(50))
 	}
 	return nil
 }
@@ -1423,7 +1423,7 @@ func (m *Model) startAll() tea.Cmd {
 			m.blockOnMissingFFmpeg()
 			return nil
 		}
-		m.notify("Nothing pending.")
+		m.notify("Nada pendiente.")
 		return nil
 	}
 	if blocked > 0 {
@@ -1431,7 +1431,7 @@ func (m *Model) startAll() tea.Cmd {
 	}
 	added := m.manager.Submit(pending...)
 	m.showLog = true
-	m.writeLog("dim", fmt.Sprintf("queued %d job(s), concurrency %d", added, m.maxConcurrent))
+	m.writeLog("dim", fmt.Sprintf("encolados %d trabajo(s), concurrencia %d", added, m.maxConcurrent))
 	return nil
 }
 
@@ -1485,7 +1485,7 @@ func (m *Model) blockOnMissingFFmpeg() {
 func (m *Model) cancelJob() tea.Cmd {
 	job := m.focusedJob()
 	if job == nil || (job.Status != format.Downloading && job.Status != format.Paused) {
-		m.notify("Nothing to cancel.")
+		m.notify("Nada para cancelar.")
 		return nil
 	}
 	job.Status = format.Cancelled
@@ -1501,7 +1501,7 @@ func (m *Model) cancelJob() tea.Cmd {
 func (m *Model) pauseOrResumeJob() tea.Cmd {
 	job := m.focusedJob()
 	if job == nil {
-		m.notify("Nothing selected.")
+		m.notify("Nada seleccionado.")
 		return nil
 	}
 	switch job.Status {
@@ -1522,11 +1522,11 @@ func (m *Model) pauseOrResumeJob() tea.Cmd {
 		}
 		if m.manager.Submit(*job) > 0 {
 			m.showLog = true
-			m.writeLog("dim", "resumed "+job.Label(50))
+			m.writeLog("dim", "reanudado "+job.Label(50))
 		}
 		return nil
 	default:
-		m.notify("Nothing to pause.")
+		m.notify("Nada para pausar.")
 		return nil
 	}
 }
@@ -1559,12 +1559,12 @@ func (m *Model) pickAtCursor() {
 	id := m.visible[m.fmtCursor].ID
 	if m.stage == stageAudio {
 		if !m.pickAudio(id) {
-			m.notify("That row is not an audio-only format.")
+			m.notify("Esa fila no es un formato de solo audio.")
 		}
 		return
 	}
 	if !m.pickVideo(id) {
-		m.notify("That row is not a video format.")
+		m.notify("Esa fila no es un formato de video.")
 	}
 }
 
@@ -1926,7 +1926,7 @@ func (m *Model) toggleLog() {
 		return
 	}
 	if !m.logFits() {
-		m.notify(fmt.Sprintf("The log needs at least %dx%d.", minLogWidth, minLogHeight))
+		m.notify(fmt.Sprintf("El registro necesita al menos %dx%d.", minLogWidth, minLogHeight))
 		return
 	}
 	m.showLog = true
