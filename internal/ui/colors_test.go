@@ -118,75 +118,112 @@ func rgbName(t *testing.T, hex string) string {
 }
 
 func TestUIStylesUseFixedHexPalette(t *testing.T) {
-	trueColorProfile(t)
-
-	const (
-		ink      = "#060407"
-		rose     = "#FF718F"
-		silver   = "#D2CBD0"
-		gold     = "#E0C27A"
-		sky      = "#A9C7EE"
-		mauve    = "#D7A0B8"
-		paper    = "#F6EFF3"
-		muted    = "#A78E9B"
-		charcoal = "#303030"
-		slate    = "#585858"
-	)
-
-	cases := []struct {
-		name   string
-		render func() string
-		fg, bg string
+	type palette struct {
+		ink, rose, silver, gold, sky, mauve, paper, muted, charcoal, slate string
+	}
+	variants := []struct {
+		name string
+		dark bool
+		p    palette
 	}{
-		{"titleStyle", func() string { return titleStyle.Render("x") }, sky, ""},
-		{"dimStyle", func() string { return dimStyle.Render("x") }, muted, ""},
-		{"errorStyle", func() string { return errorStyle.Render("x") }, rose, ""},
-		{"warnStyle", func() string { return warnStyle.Render("x") }, gold, ""},
-		{"okStyle", func() string { return okStyle.Render("x") }, silver, ""},
-		{"accentStyle", func() string { return accentStyle.Render("x") }, mauve, ""},
-		{"selectedStyle", func() string { return selectedStyle.Render("x") }, sky, ""},
-		{"progressStyle", func() string { return progressStyle.Render("x") }, sky, ""},
-		{"statusLoaded", func() string { return statusStyles[format.Loaded].Render("x") }, mauve, ""},
-		{"statusDownloading", func() string { return statusStyles[format.Downloading].Render("x") }, sky, ""},
-		{"statusPaused", func() string { return statusStyles[format.Paused].Render("x") }, gold, ""},
-		{"statusDone", func() string { return statusStyles[format.Done].Render("x") }, silver, ""},
-		{"statusError", func() string { return statusStyles[format.Error].Render("x") }, rose, ""},
-		{"statusCancelled", func() string { return statusStyles[format.Cancelled].Render("x") }, muted, ""},
-		{"headerStyle", func() string { return headerStyle.Render("x") }, paper, sky},
-		{"footerStyle", func() string { return footerStyle.Render("x") }, paper, charcoal},
-		{"cursorOnStyle", func() string { return cursorOnStyle.Render("x") }, ink, sky},
-		{"cursorOffStyle", func() string { return cursorOffStyle.Render("x") }, paper, charcoal},
-		{"selectionMark", func() string { return selectionMark.Render("x") }, gold, ""},
-		{"borderIdle", func() string { return borderIdle.Render("x") }, slate, ""},
-		{"borderFocus", func() string { return borderFocus.Render("x") }, sky, ""},
-		{"activeTabStyle", func() string { return activeTabStyle.Render("x") }, sky, paper},
-		{"lipglossBox", func() string { return lipglossBox("x", 10) }, mauve, ""},
+		{
+			name: "dark",
+			dark: true,
+			p: palette{
+				ink:      "#060407",
+				rose:     "#FF718F",
+				silver:   "#D2CBD0",
+				gold:     "#E0C27A",
+				sky:      "#A9C7EE",
+				mauve:    "#D7A0B8",
+				paper:    "#F6EFF3",
+				muted:    "#A78E9B",
+				charcoal: "#303030",
+				slate:    "#585858",
+			},
+		},
+		{
+			name: "light",
+			dark: false,
+			p: palette{
+				ink:      "#F6EFF3",
+				rose:     "#C03550",
+				silver:   "#5A5058",
+				gold:     "#8A6520",
+				sky:      "#2F5F9E",
+				mauve:    "#8A4E6A",
+				paper:    "#F6EFF3",
+				muted:    "#6A5A64",
+				charcoal: "#3A3438",
+				slate:    "#7A7078",
+			},
+		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			colors := parseSGR(tc.render())
-			if colors.indexed {
-				t.Errorf("style %s emitted a terminal-indexed color escape", tc.name)
+	for _, v := range variants {
+		t.Run(v.name, func(t *testing.T) {
+			previousDark := lipgloss.HasDarkBackground()
+			lipgloss.SetHasDarkBackground(v.dark)
+			t.Cleanup(func() { lipgloss.SetHasDarkBackground(previousDark) })
+			trueColorProfile(t)
+
+			cases := []struct {
+				name   string
+				render func() string
+				fg, bg string
+			}{
+				{"titleStyle", func() string { return titleStyle.Render("x") }, v.p.sky, ""},
+				{"dimStyle", func() string { return dimStyle.Render("x") }, v.p.muted, ""},
+				{"errorStyle", func() string { return errorStyle.Render("x") }, v.p.rose, ""},
+				{"warnStyle", func() string { return warnStyle.Render("x") }, v.p.gold, ""},
+				{"okStyle", func() string { return okStyle.Render("x") }, v.p.silver, ""},
+				{"accentStyle", func() string { return accentStyle.Render("x") }, v.p.mauve, ""},
+				{"selectedStyle", func() string { return selectedStyle.Render("x") }, v.p.sky, ""},
+				{"progressStyle", func() string { return progressStyle.Render("x") }, v.p.sky, ""},
+				{"statusLoaded", func() string { return statusStyles[format.Loaded].Render("x") }, v.p.mauve, ""},
+				{"statusDownloading", func() string { return statusStyles[format.Downloading].Render("x") }, v.p.sky, ""},
+				{"statusPaused", func() string { return statusStyles[format.Paused].Render("x") }, v.p.gold, ""},
+				{"statusDone", func() string { return statusStyles[format.Done].Render("x") }, v.p.silver, ""},
+				{"statusError", func() string { return statusStyles[format.Error].Render("x") }, v.p.rose, ""},
+				{"statusCancelled", func() string { return statusStyles[format.Cancelled].Render("x") }, v.p.muted, ""},
+				{"headerStyle", func() string { return headerStyle.Render("x") }, v.p.paper, v.p.sky},
+				{"footerStyle", func() string { return footerStyle.Render("x") }, v.p.paper, v.p.charcoal},
+				{"cursorOnStyle", func() string { return cursorOnStyle.Render("x") }, v.p.ink, v.p.sky},
+				{"cursorOffStyle", func() string { return cursorOffStyle.Render("x") }, v.p.paper, v.p.charcoal},
+				{"selectionMark", func() string { return selectionMark.Render("x") }, v.p.gold, ""},
+				{"borderIdle", func() string { return borderIdle.Render("x") }, v.p.slate, ""},
+				{"borderFocus", func() string { return borderFocus.Render("x") }, v.p.sky, ""},
+				{"activeTabStyle", func() string { return activeTabStyle.Render("x") }, v.p.sky, v.p.paper},
+				{"lipglossBox", func() string { return lipglossBox("x", 10) }, v.p.mauve, ""},
 			}
-			var wantFg, wantBg []string
-			if tc.fg != "" {
-				wantFg = []string{rgbName(t, tc.fg)}
-			}
-			if tc.bg != "" {
-				wantBg = []string{rgbName(t, tc.bg)}
-			}
-			if got := uniqueStrings(colors.fg); !slices.Equal(got, wantFg) {
-				t.Errorf("style %s foreground = %v, want %v", tc.name, got, wantFg)
-			}
-			if got := uniqueStrings(colors.bg); !slices.Equal(got, wantBg) {
-				t.Errorf("style %s background = %v, want %v", tc.name, got, wantBg)
+
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					colors := parseSGR(tc.render())
+					if colors.indexed {
+						t.Errorf("style %s emitted a terminal-indexed color escape", tc.name)
+					}
+					var wantFg, wantBg []string
+					if tc.fg != "" {
+						wantFg = []string{rgbName(t, tc.fg)}
+					}
+					if tc.bg != "" {
+						wantBg = []string{rgbName(t, tc.bg)}
+					}
+					if got := uniqueStrings(colors.fg); !slices.Equal(got, wantFg) {
+						t.Errorf("style %s foreground = %v, want %v", tc.name, got, wantFg)
+					}
+					if got := uniqueStrings(colors.bg); !slices.Equal(got, wantBg) {
+						t.Errorf("style %s background = %v, want %v", tc.name, got, wantBg)
+					}
+				})
 			}
 		})
 	}
 }
 
 var colorLiteralPattern = regexp.MustCompile(`lipgloss\.Color\(\s*"([^"]*)"\s*\)`)
+var adaptiveFieldPattern = regexp.MustCompile(`(?:Light|Dark):\s*"([^"]*)"`)
 
 // TestUISourceUsesHexColorLiteralsOnly guards new non-test code under
 // internal/ui from reintroducing terminal-indexed colors. The rendered test
@@ -215,6 +252,11 @@ func TestUISourceUsesHexColorLiteralsOnly(t *testing.T) {
 		for _, match := range colorLiteralPattern.FindAllStringSubmatch(source, -1) {
 			if !strings.HasPrefix(match[1], "#") {
 				t.Errorf("%s: lipgloss.Color(%q) is not a fixed hex color", name, match[1])
+			}
+		}
+		for _, match := range adaptiveFieldPattern.FindAllStringSubmatch(source, -1) {
+			if !strings.HasPrefix(match[1], "#") {
+				t.Errorf("%s: adaptive color value %q is not a fixed hex color", name, match[1])
 			}
 		}
 		if ansiColorPattern.MatchString(source) {
