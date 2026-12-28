@@ -40,11 +40,13 @@ func folderOpener(goos, path string) (string, []string) {
 func (m *Model) completedPath() (string, bool) {
 	job := m.focusedJob()
 	if job == nil {
-		m.notify("Nothing selected.")
+		m.writeLog("warn", "Nothing selected.")
+		m.notifyWarn("Nothing selected.")
 		return "", false
 	}
 	if job.Status != format.Done || strings.TrimSpace(job.Path) == "" {
-		m.notify("That row has no downloaded file.")
+		m.writeLog("warn", "That row has no downloaded file.")
+		m.notifyWarn("That row has no downloaded file.")
 		return "", false
 	}
 	return job.Path, true
@@ -58,8 +60,8 @@ func (m *Model) openJobFolder() {
 	}
 	name, args := folderOpener(runtime.GOOS, path)
 	if err := runFolderOpener(name, args...); err != nil {
-		m.notify("Could not open the folder: " + err.Error())
 		m.writeLog("warn", "open folder: "+err.Error())
+		m.notifyError("Could not open the folder: " + err.Error())
 	}
 }
 
@@ -70,8 +72,8 @@ func (m *Model) copyJobPath() {
 		return
 	}
 	if err := writeClipboard(path); err != nil {
-		m.notify("Could not copy the path: " + err.Error())
 		m.writeLog("warn", "copy path: "+err.Error())
+		m.notifyError("Could not copy the path: " + err.Error())
 		return
 	}
 	m.notify("Copied path: " + path)

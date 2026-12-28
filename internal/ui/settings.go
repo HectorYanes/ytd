@@ -210,7 +210,8 @@ func (m *Model) startOutDirEdit() {
 func (m *Model) applyOutDir(raw string) bool {
 	dir := normalizeOutDir(raw, ytdlp.HomeDir())
 	if dir == "" {
-		m.notify("La carpeta de salida no puede quedar vacía.")
+		m.writeLog("warn", "La carpeta de salida no puede quedar vacía.")
+		m.notifyWarn("La carpeta de salida no puede quedar vacía.")
 		return false
 	}
 	m.outdir = dir
@@ -363,7 +364,8 @@ func (m *Model) toggleSubtitlesEnabled() {
 
 func (m *Model) startSubtitleLangsEdit() {
 	if !m.subtitlesEnabled {
-		m.notify("Activá Subtítulos primero para configurar idiomas.")
+		m.writeLog("warn", "Activá Subtítulos primero para configurar idiomas.")
+		m.notifyWarn("Activá Subtítulos primero para configurar idiomas.")
 		return
 	}
 	m.settings.mode = settingsEditSubtitleLangs
@@ -383,7 +385,8 @@ func (m *Model) toggleSubtitleMode() {
 		m.subtitleMode = store.SubtitleModeSidecar
 		m.saveSettings()
 		m.syncSubtitleConfig()
-		m.notify("Para embeber subtítulos con ffmpeg tenés que instalar ffmpeg. La opción volvió a descarga aparte.")
+		m.writeLog("warn", "Para embeber subtítulos con ffmpeg tenés que instalar ffmpeg. La opción volvió a descarga aparte.")
+		m.notifyWarn("Para embeber subtítulos con ffmpeg tenés que instalar ffmpeg. La opción volvió a descarga aparte.")
 		return
 	}
 	m.subtitleMode = store.SubtitleModeEmbed
@@ -433,15 +436,18 @@ func (m *Model) ffmpegPluginValue() string {
 // build for.
 func (m *Model) startFFmpegInstall() tea.Cmd {
 	if m.ffmpegInstalling {
-		m.notify("ffmpeg ya se está descargando…")
+		m.writeLog("warn", "ffmpeg ya se está descargando…")
+		m.notifyWarn("ffmpeg ya se está descargando…")
 		return nil
 	}
 	if m.ffmpegOrigin != "" {
-		m.notify("ffmpeg ya está disponible (" + m.ffmpegOrigin + ").")
+		m.writeLog("warn", "ffmpeg ya está disponible ("+m.ffmpegOrigin+").")
+		m.notifyWarn("ffmpeg ya está disponible (" + m.ffmpegOrigin + ").")
 		return nil
 	}
 	if !ytdlp.FFmpegInstallAvailable() {
-		m.notify("Acá no hay una copia portable para descargar; instalá ffmpeg con tu gestor de paquetes.")
+		m.writeLog("warn", "Acá no hay una copia portable para descargar; instalá ffmpeg con tu gestor de paquetes.")
+		m.notifyWarn("Acá no hay una copia portable para descargar; instalá ffmpeg con tu gestor de paquetes.")
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -472,7 +478,7 @@ func (m *Model) cancelFFmpegInstall() {
 	}
 	m.ffmpegInstalling = false
 	m.writeLog("warn", "descarga de ffmpeg cancelada")
-	m.notify("Descarga de ffmpeg cancelada.")
+	m.notifyWarn("Descarga de ffmpeg cancelada.")
 }
 
 // handleFFmpegInstalled applies the result of an install. A cancellation is
@@ -485,7 +491,7 @@ func (m *Model) handleFFmpegInstalled(err error) tea.Cmd {
 			return nil
 		}
 		m.writeLog("error", "ffmpeg: "+err.Error())
-		m.notify("No se pudo instalar ffmpeg: " + err.Error())
+		m.notifyError("No se pudo instalar ffmpeg: " + err.Error())
 		return nil
 	}
 	m.applyFFmpeg()
@@ -519,16 +525,18 @@ func (m *Model) applyFFmpeg() {
 // config or beside the executable.
 func (m *Model) removeFFmpeg() {
 	if m.ffmpegInstalling {
-		m.notify("Esperá a que termine la descarga.")
+		m.writeLog("warn", "Esperá a que termine la descarga.")
+		m.notifyWarn("Esperá a que termine la descarga.")
 		return
 	}
 	if !ytdlp.HasManagedFFmpeg() {
-		m.notify("No hay una copia administrada de ffmpeg para quitar.")
+		m.writeLog("warn", "No hay una copia administrada de ffmpeg para quitar.")
+		m.notifyWarn("No hay una copia administrada de ffmpeg para quitar.")
 		return
 	}
 	if err := ytdlp.RemoveManagedFFmpeg(); err != nil {
 		m.writeLog("error", "ffmpeg: "+err.Error())
-		m.notify("No se pudo quitar ffmpeg.")
+		m.notifyError("No se pudo quitar ffmpeg.")
 		return
 	}
 	m.writeLog("dim", "copia administrada de ffmpeg eliminada")

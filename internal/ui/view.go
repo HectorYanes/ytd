@@ -982,16 +982,37 @@ func (m *Model) footerView() string {
 }
 
 // footerLine fits as many segments as the width allows and always keeps tail.
+// When a notice is active it is shown alongside the full footer; the footer is
+// never hidden (the tail/keys stay visible).
 func (m *Model) footerLine(segments []string, tail string) string {
-	if m.notice != "" {
-		room := max(5, m.width-lipgloss.Width(tail)-3)
-		notice := warnStyle.Render(" " + truncate(m.notice, room))
-		if tail == "" {
-			return truncateANSI(notice, m.width)
-		}
-		return truncateANSI(notice+"  "+footerStyle.Render(tail), m.width)
+	if m.notice == "" {
+		full := m.fullFooterLine(segments, tail, 0)
+		return footerStyle.Render(padRight(truncate(full, m.width), m.width))
 	}
-	room := m.width - lipgloss.Width(tail) - 3
+	notice := m.noticeText()
+	// Reserve room for the notice so it can be shown, while keeping the full
+	// footer (segments + tail) visible. The tail is always kept.
+	reserved := min(lipgloss.Width(notice)+2, max(16, m.width/3))
+	full := m.fullFooterLine(segments, tail, reserved)
+	fullWidth := lipgloss.Width(full)
+	room := m.width - fullWidth - 2
+	if room > 0 {
+		n := truncate(notice, room)
+		style := warnStyle
+		if m.noticeKind == noticeError {
+			style = errorStyle
+		}
+		return truncateANSI(style.Render(n)+"  "+footerStyle.Render(full), m.width)
+	}
+	// Width is tight: keep the full footer visible and drop the notice.
+	return footerStyle.Render(truncate(m.fullFooterLine(segments, tail, 0), m.width))
+}
+
+func (m *Model) fullFooterLine(segments []string, tail string, reserved int) string {
+	room := m.width - lipgloss.Width(tail) - 3 - reserved
+	if room < 0 {
+		room = 0
+	}
 	left := ""
 	for _, segment := range segments {
 		candidate := segment
@@ -1011,8 +1032,7 @@ func (m *Model) footerLine(segments []string, tail string) string {
 			line = left + " · " + tail
 		}
 	}
-	line = padRight(truncate(line, m.width), m.width)
-	return footerStyle.Render(line)
+	return truncate(line, m.width)
 }
 
 // ---------------------------------------------------------------------------
