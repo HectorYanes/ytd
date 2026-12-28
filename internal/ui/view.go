@@ -53,6 +53,9 @@ func (m *Model) panelInner() int { return max(8, m.contentWidth()-2) }
 // View renders the whole screen: a header, a URL field, and a body split
 // between the queue/format explorer and, when open, a vertical log panel.
 func (m *Model) View() string {
+	if m.confirm != nil {
+		return m.confirmView()
+	}
 	if m.editor != nil {
 		return m.editorView()
 	}
@@ -1060,4 +1063,24 @@ func placeCenter(content string, width, height int) string {
 		padded = append(padded, prefix+line)
 	}
 	return strings.Join(padded, "\n")
+}
+
+func clampScreen(s string, width, height int) string {
+	if width <= 0 || height <= 0 {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for i, line := range lines {
+		if lipgloss.Width(line) > width {
+			lines[i] = truncateANSI(line, width)
+		}
+	}
+	// Pad to exact height so full-screen modals match layout invariants.
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
 }
