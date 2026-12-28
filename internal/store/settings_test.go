@@ -15,6 +15,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 		SubtitlesEnabled: true,
 		SubtitleLangs:    "es,en",
 		SubtitleMode:     "embed",
+		Theme:            "catppuccin",
 	}
 	if err := SaveSettings(path, want); err != nil {
 		t.Fatalf("save: %v", err)
@@ -38,9 +39,34 @@ func TestLoadSettingsMissingSubtitleFieldsDefaultToSidecar(t *testing.T) {
 	if warning != "" {
 		t.Fatalf("warning = %q", warning)
 	}
-	want := Settings{OutDir: "/v", CookiesBrowser: "chrome", SubtitleMode: SubtitleModeSidecar}
+	want := Settings{OutDir: "/v", CookiesBrowser: "chrome", SubtitleMode: SubtitleModeSidecar, Theme: "default"}
 	if got != want {
 		t.Errorf("settings = %+v, want %+v", got, want)
+	}
+}
+
+func TestLoadSettingsMissingOrEmptyThemeDefaultsToDefault(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "missing", raw: `{"version":1,"subtitle_mode":"sidecar"}`},
+		{name: "empty", raw: `{"version":1,"theme":"","subtitle_mode":"sidecar"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "settings.json")
+			if err := os.WriteFile(path, []byte(tt.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, warning := LoadSettings(path)
+			if warning != "" {
+				t.Fatalf("warning = %q", warning)
+			}
+			if got.Theme != "default" {
+				t.Errorf("Theme = %q, want %q", got.Theme, "default")
+			}
+		})
 	}
 }
 
