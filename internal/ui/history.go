@@ -123,12 +123,26 @@ func (m *Model) historyPanel(rows int) []string {
 	}
 	add(dimStyle.Render(fmt.Sprintf("  %d entradas  ·  Enter/d re-encola  ·  y copia URL  ·  c limpia", len(m.history))))
 	add("")
+
+	const (
+		colDate   = 19
+		colStatus = 12
+		colSize   = 10
+		gap       = "    "
+	)
+	header := fmt.Sprintf("  %-*s%s%-*s%s%-*s%s%s", colDate, "FECHA", gap, colStatus, "ESTADO", gap, colSize, "TAMAÑO", gap, "TÍTULO")
+	add(dimStyle.Render(header))
+
 	if len(m.history) == 0 {
 		add(dimStyle.Render("  (sin historial)"))
 		return lines
 	}
 	if m.historyCursor >= len(m.history) {
 		m.historyCursor = len(m.history) - 1
+	}
+	titleWidth := inner - 2 - colDate - colStatus - colSize - (len(gap) * 3)
+	if titleWidth < 10 {
+		titleWidth = 10
 	}
 	for i, e := range m.history {
 		if len(lines) >= rows {
@@ -155,25 +169,47 @@ func (m *Model) historyPanel(rows int) []string {
 		if strings.TrimSpace(title) == "" {
 			title = e.URL
 		}
-		meta := e.FinishedAt
-		if e.Size != "" {
-			meta += " · " + e.Size
+		date := formatHistoryDate(e.FinishedAt)
+		size := e.Size
+		if size == "" {
+			size = "-"
 		}
-		if e.Error != "" {
-			meta += " · " + e.Error
-		}
-		line := fmt.Sprintf(" %s  %-10s  %s", truncate(meta, 20), displayStatus, truncate(title, inner-36))
+		line := fmt.Sprintf("  %-*s%s%-*s%s%-*s%s%s",
+			colDate, truncate(date, colDate), gap,
+			colStatus, truncate(displayStatus, colStatus), gap,
+			colSize, truncate(size, colSize), gap,
+			truncate(title, titleWidth),
+		)
 		if i == m.historyCursor {
 			add(cursorOnStyle.Render(padRight(truncateANSI(line, inner), inner)))
 			if e.URL != "" {
-				add(dimStyle.Render("    " + truncate(e.URL, inner-4)))
+				add(dimStyle.Render("    URL:  " + truncate(e.URL, inner-10)))
 			}
 			if e.Path != "" {
-				add(dimStyle.Render("    " + truncate(e.Path, inner-4)))
+				add(dimStyle.Render("    Ruta: " + truncate(e.Path, inner-10)))
+			}
+			if e.Error != "" {
+				add(dimStyle.Render("    Err:  " + truncate(e.Error, inner-10)))
 			}
 		} else {
 			add(style.Render(truncateANSI(line, inner)))
 		}
 	}
 	return lines
+}
+
+func formatHistoryDate(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "-"
+	}
+	value = strings.Replace(value, "T", " ", 1)
+	value = strings.TrimSuffix(value, "Z")
+	if idx := strings.Index(value, "+"); idx > 0 {
+		value = value[:idx]
+	}
+	if len(value) > 19 {
+		value = value[:19]
+	}
+	return value
 }
