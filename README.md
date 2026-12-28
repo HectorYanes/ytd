@@ -101,12 +101,19 @@ ytd URL [URL ...]            # queue these on start
 ytd -o ~/Videos -j 2 URL     # other output dir, two parallel downloads
 ytd --check                  # environment report, no TUI
 ytd --update                 # install the managed yt-dlp and deno when missing
+ytd --no-mouse --no-bell     # disable mouse capture and terminal alerts
 ```
 
 `--check` prints the version, the resolved yt-dlp (with its version), ffmpeg and
 where it came from, the JavaScript runtime, the yt-dlp config it found, the merge
 container and the output directory. It exits non-zero when yt-dlp is missing;
 ffmpeg is optional.
+
+Terminal modes are opt-outable: `--no-mouse` disables mouse capture,
+`--no-alt-screen` keeps output in the normal screen buffer, and `--no-bell`
+suppresses the bell/desktop notification when a batch finishes. The same
+defaults can be set with `YTD_NO_MOUSE`, `YTD_NO_ALT_SCREEN`, and `YTD_NO_BELL`
+(`1`, `true`, `yes`, or `on`).
 
 ## Keys
 

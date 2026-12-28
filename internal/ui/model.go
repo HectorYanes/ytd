@@ -38,6 +38,12 @@ type Options struct {
 	// DetectBrowsers is swapped out in tests so no test depends on the host's
 	// installed browsers. Nil probes the real filesystem, lazily.
 	DetectBrowsers func() []ytdlp.Browser
+	// DisableMouse omits terminal mouse capture (tea.WithMouseCellMotion).
+	DisableMouse bool
+	// DisableAltScreen omits the alternate screen buffer (tea.WithAltScreen).
+	DisableAltScreen bool
+	// DisableBell suppresses the terminal bell/OSC 9 alert on batch completion.
+	DisableBell bool
 }
 
 var (
@@ -182,6 +188,7 @@ type Model struct {
 	batchActive bool
 	batchDone   int
 	batchFailed int
+	disableBell bool
 	updates     chan format.Job
 	logs        chan managerLog
 	// installLogs carries the ffmpeg install progress out of its goroutine, so
@@ -284,6 +291,7 @@ func New(options Options) *Model {
 		subtitleMode:     saved.SubtitleMode,
 		detectBrowsers:   detectBrowsers,
 		settings:         newSettingsState(outdir),
+		disableBell:      options.DisableBell,
 	}
 	if m.subtitleMode == "" {
 		m.subtitleMode = store.SubtitleModeSidecar

@@ -151,7 +151,9 @@ func (m *Model) finishBatch() {
 	m.batchActive = false
 	m.batchDone = 0
 	m.batchFailed = 0
-	emitTerminalAlert()
+	if !m.disableBell {
+		emitTerminalAlert()
+	}
 	summary := fmt.Sprintf("Batch finished: %d done.", done)
 	level := "ok"
 	if failed > 0 {

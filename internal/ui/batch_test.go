@@ -222,6 +222,36 @@ func TestBatchAlertFiresWhenLastDownloadFinishes(t *testing.T) {
 	}
 }
 
+func TestBatchAlertDisabledSkipsEmitButKeepsLogAndNotice(t *testing.T) {
+	alerts := stubTerminalAlert(t)
+	model := newModel(t, Options{DisableBell: true})
+	queueTitles(t, model, "First")
+
+	job := model.jobs[0]
+	job.Status = format.Downloading
+	model.Update(managerMsg{job: job})
+	job.Status = format.Done
+	job.Percent = 100
+	job.Path = "/out/first.mp4"
+	model.Update(managerMsg{job: job})
+
+	if *alerts != 0 {
+		t.Fatalf("batch alert count = %d, want 0 when bell is disabled", *alerts)
+	}
+	if !strings.Contains(model.notice, "Batch finished: 1 done.") {
+		t.Errorf("notice = %q, want the batch result", model.notice)
+	}
+	entryOK := false
+	for _, entry := range model.logLines {
+		if entry.level == "ok" && strings.Contains(entry.text, "Batch finished: 1 done.") {
+			entryOK = true
+		}
+	}
+	if !entryOK {
+		t.Errorf("log lacks the batch result at ok level: %+v", model.logLines)
+	}
+}
+
 func TestBatchAlertReportsFailures(t *testing.T) {
 	alerts := stubTerminalAlert(t)
 	model := newModel(t, Options{})

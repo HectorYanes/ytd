@@ -37,6 +37,9 @@ func run(argv []string) int {
 		showVersion = flags.Bool("version", false, "print the version and exit")
 		check       = flags.Bool("check", false, "print environment diagnostics and exit (no TUI)")
 		update      = flags.Bool("update", false, "install the managed yt-dlp and deno when missing")
+		noMouse     = flags.Bool("no-mouse", envBool("YTD_NO_MOUSE"), "disable mouse capture (also YTD_NO_MOUSE=1)")
+		noAltScreen = flags.Bool("no-alt-screen", envBool("YTD_NO_ALT_SCREEN"), "disable the alternate screen buffer (also YTD_NO_ALT_SCREEN=1)")
+		noBell      = flags.Bool("no-bell", envBool("YTD_NO_BELL"), "disable the terminal bell/desktop alert on batch completion (also YTD_NO_BELL=1)")
 	)
 	flags.StringVar(outdir, "outdir", "", "download directory (default: ~/Downloads)")
 	flags.IntVar(jobs, "jobs", 3, "parallel downloads (default: 3)")
@@ -68,11 +71,21 @@ func run(argv []string) int {
 	}
 
 	model := ui.New(ui.Options{
-		OutDir:        *outdir,
-		StartURLs:     flags.Args(),
-		MaxConcurrent: *jobs,
+		OutDir:           *outdir,
+		StartURLs:        flags.Args(),
+		MaxConcurrent:    *jobs,
+		DisableMouse:     *noMouse,
+		DisableAltScreen: *noAltScreen,
+		DisableBell:      *noBell,
 	})
-	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	var programOpts []tea.ProgramOption
+	if !*noAltScreen {
+		programOpts = append(programOpts, tea.WithAltScreen())
+	}
+	if !*noMouse {
+		programOpts = append(programOpts, tea.WithMouseCellMotion())
+	}
+	program := tea.NewProgram(model, programOpts...)
 	if _, err := program.Run(); err != nil {
 		return fail("%v", err)
 	}
@@ -90,6 +103,17 @@ func fail(format string, args ...any) int {
 		fmt.Fscanln(os.Stdin, &ignored)
 	}
 	return 1
+}
+
+// envBool reports whether an environment variable is set to a truthy value
+// (1, true, yes, on), case-insensitively.
+func envBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func runCheck(outdir string) int {
