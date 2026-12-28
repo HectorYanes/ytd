@@ -170,7 +170,8 @@ type Model struct {
 	// explorer back to the video list.
 	stageUID int
 
-	editor *editor
+	editor  *editor
+	confirm *confirmDialog
 
 	// showHelp toggles the help modal. While open it traps every key except
 	// Esc and ?, which close it.
@@ -790,6 +791,9 @@ func pasteClipboardCmd() tea.Cmd {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
+	if m.confirm != nil {
+		return m.handleConfirmKey(msg)
+	}
 	if m.editor != nil {
 		return m.handleEditorKey(msg)
 	}
@@ -1200,7 +1204,9 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 	case "x":
 		return m.cancelJob()
 	case "delete", "backspace":
-		m.deleteJob()
+		if job := m.focusedJob(); job != nil {
+			m.openConfirmDelete(job.UID, job.Label(50))
+		}
 	case "c":
 		m.compatOnly = !m.compatOnly
 		m.refreshVisible()
@@ -1559,13 +1565,18 @@ func (m *Model) pauseOrResumeJob() tea.Cmd {
 	}
 }
 
-func (m *Model) deleteJob() {
-	job := m.focusedJob()
-	if job == nil {
+func (m *Model) deleteJobByUID(uid int) {
+	index := -1
+	for i, job := range m.jobs {
+		if job.UID == uid {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
 		return
 	}
-	m.manager.Remove(job.UID)
-	index := m.focus
+	m.manager.Remove(uid)
 	m.jobs = append(m.jobs[:index], m.jobs[index+1:]...)
 	m.clearBatchIfIdle()
 	m.focus = clampFocus(index, m.jobs)

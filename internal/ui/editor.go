@@ -135,6 +135,10 @@ func (m *Model) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 	case "esc":
 		m.editor = nil
 	case "enter":
+		if m.editorWouldResetDownload() {
+			m.openConfirmApplyEditor(ed.job.UID, ed.job.Label(60))
+			return nil
+		}
 		m.applyEditor()
 		m.editor = nil
 	case "tab":
@@ -184,6 +188,41 @@ func (ed *editor) move(delta int) {
 		ed.subtitleSel = clamp(ed.subtitleSel+delta, 0, len(ed.subs)-1)
 	default:
 		ed.videoSel = clamp(ed.videoSel+delta, 0, len(ed.video)-1)
+	}
+}
+
+func (m *Model) editorWouldResetDownload() bool {
+	ed := m.editor
+	if ed == nil {
+		return false
+	}
+	job := m.jobByUID(ed.job.UID)
+	if job == nil {
+		return false
+	}
+	nextVideoID := ""
+	if candidate := ed.selectedVideo(); candidate != nil {
+		nextVideoID = candidate.ID
+	}
+	nextAudioID := ""
+	if candidate := ed.selectedAudio(); candidate != nil {
+		nextAudioID = candidate.ID
+	}
+	if video := job.Find(nextVideoID); video != nil && video.Kind == format.Muxed {
+		nextAudioID = ""
+	}
+	nextSubtitle := job.SubtitleLang
+	if ed.subtitlesOn {
+		nextSubtitle = ed.selectedSubtitle()
+	}
+	if nextVideoID == job.VideoID && nextAudioID == job.AudioID && nextSubtitle == job.SubtitleLang {
+		return false
+	}
+	switch job.Status {
+	case format.Done, format.Downloading, format.Paused, format.Error, format.Cancelled:
+		return true
+	default:
+		return false
 	}
 }
 

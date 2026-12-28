@@ -107,3 +107,54 @@ func TestRemoveFFmpegWithoutAManagedCopyJustNotifies(t *testing.T) {
 		t.Errorf("notice = %q, want it to say there is no managed copy", model.notice)
 	}
 }
+
+func TestRemoveFFmpegKeyAsksForConfirmation(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("LOCALAPPDATA", cache)
+	t.Setenv("HOME", cache)
+
+	dir, err := ytdlp.ManagedBinDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ytdlp.FFmpegName())
+	if err := os.WriteFile(path, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	model := newModel(t, Options{})
+	press(model, "f2")
+	press(model, "down")
+	press(model, "down")
+	if model.settings.row != settingsRowPlugins {
+		t.Fatalf("row = %d, want plugins", model.settings.row)
+	}
+
+	press(model, "d")
+	if model.confirm == nil || model.confirm.kind != confirmRemoveFFmpeg {
+		t.Fatal("d on plugins row should ask for confirmation")
+	}
+	press(model, "n")
+	if model.confirm != nil {
+		t.Fatal("cancel should close the confirmation")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("cancel removed the managed ffmpeg: %v", err)
+	}
+
+	press(model, "d")
+	if model.confirm == nil {
+		t.Fatal("d should ask for confirmation again")
+	}
+	press(model, "y")
+	if model.confirm != nil {
+		t.Fatal("confirm should close after accepting")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("managed ffmpeg should be removed after confirmation")
+	}
+}

@@ -158,7 +158,11 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 		m.settings.row = m.settingsMaxRow()
 	case "d":
 		if m.settings.row == settingsRowPlugins {
-			m.removeFFmpeg()
+			if m.ffmpegInstalling || !ytdlp.HasManagedFFmpeg() {
+				m.removeFFmpeg()
+			} else {
+				m.openConfirmRemoveFFmpeg()
+			}
 		}
 	case "enter", "right", " ":
 		switch m.settings.row {
