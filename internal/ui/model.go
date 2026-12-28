@@ -35,6 +35,7 @@ type Options struct {
 	Seed          []format.Job // pre-analyzed rows, used by tests
 	StatePath     string       // queue file; empty means the per-user default
 	SettingsPath  string       // settings file; empty means the per-user default
+	HistoryPath   string       // history file; empty means the per-user default
 	// DetectBrowsers is swapped out in tests so no test depends on the host's
 	// installed browsers. Nil probes the real filesystem, lazily.
 	DetectBrowsers func() []ytdlp.Browser
@@ -114,7 +115,7 @@ type hitRegions struct {
 	queueFilter int
 	// tabs holds the clickable x range of each top-level tab on the header
 	// line: [page][0] is the first column, [page][1] the one past the end.
-	tabs [2][2]int
+	tabs [3][2]int
 }
 
 // Model is the whole application state.
@@ -198,15 +199,19 @@ type Model struct {
 	// queue keeps running while it is open.
 	page             page
 	settingsPath     string
+	historyPath      string
 	cookiesBrowser   string
 	subtitlesEnabled bool
 	subtitleLangs    string
 	subtitleMode     string
 	// cookiesMu guards cookiesBrowser against the analysis goroutine reading it
 	// while the settings page changes it.
-	cookiesMu      sync.RWMutex
-	detectBrowsers func() []ytdlp.Browser
-	settings       settingsState
+	cookiesMu           sync.RWMutex
+	detectBrowsers      func() []ytdlp.Browser
+	settings            settingsState
+	history             []store.HistoryEntry
+	historyCursor       int
+	confirmClearHistory bool
 }
 
 // New builds the model; Init returns the commands it queues.
@@ -226,6 +231,14 @@ func New(options Options) *Model {
 		}
 	}
 	saved, settingsWarning := store.LoadSettings(settingsPath)
+
+	historyPath := options.HistoryPath
+	if historyPath == "" {
+		if path, err := store.HistoryPath(); err == nil {
+			historyPath = path
+		}
+	}
+	historyEntries, historyWarning := store.LoadHistory(historyPath)
 
 	outdir := options.OutDir
 	if outdir == "" {
@@ -278,12 +291,14 @@ func New(options Options) *Model {
 		installLogs:      make(chan string, 64),
 		pending:          map[int]bool{},
 		settingsPath:     settingsPath,
+		historyPath:      historyPath,
 		cookiesBrowser:   saved.CookiesBrowser,
 		subtitlesEnabled: saved.SubtitlesEnabled,
 		subtitleLangs:    saved.SubtitleLangs,
 		subtitleMode:     saved.SubtitleMode,
 		detectBrowsers:   detectBrowsers,
 		settings:         newSettingsState(outdir),
+		history:          historyEntries,
 	}
 	if m.subtitleMode == "" {
 		m.subtitleMode = store.SubtitleModeSidecar
@@ -376,6 +391,9 @@ func New(options Options) *Model {
 	}
 	if settingsWarning != "" {
 		m.writeLog("warn", settingsWarning)
+	}
+	if historyWarning != "" {
+		m.writeLog("warn", historyWarning)
 	}
 	if m.store != nil {
 		if restored.Warning != "" {
@@ -628,10 +646,38 @@ func (m *Model) onStatusChange(job format.Job) {
 		m.writeLog("dim", fmt.Sprintf("downloading %s", job.Label(60)))
 	case format.Done:
 		m.writeLog("ok", fmt.Sprintf("done %s → %s", job.Label(60), job.Path))
+		m.recordHistory(job)
 	case format.Error:
 		m.writeLog("error", fmt.Sprintf("failed %s: %s", job.Label(40), job.Error))
+		m.recordHistory(job)
 	case format.Cancelled:
 		m.writeLog("warn", fmt.Sprintf("cancelled %s", job.Label(60)))
+		m.recordHistory(job)
+	case format.Paused:
+		m.writeLog("dim", fmt.Sprintf("paused %s", job.Label(60)))
+		m.recordHistory(job)
+	}
+}
+
+func (m *Model) recordHistory(job format.Job) {
+	if job.URL == "" {
+		return
+	}
+	entry := store.HistoryEntry{
+		URL:        job.URL,
+		Title:      job.Title,
+		Status:     string(job.Status),
+		FinishedAt: time.Now().Format(time.RFC3339),
+		Path:       job.Path,
+		Size:       job.Size,
+		Error:      job.Error,
+	}
+	m.history = append([]store.HistoryEntry{entry}, m.history...)
+	if m.historyPath == "" {
+		return
+	}
+	if err := store.SaveHistory(m.historyPath, m.history); err != nil {
+		m.writeLog("warn", "history: no se pudo guardar: "+err.Error())
 	}
 }
 
@@ -779,9 +825,15 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if m.page == pageSettings {
 		return m.handleSettingsKey(msg)
 	}
+	if m.page == pageHistory {
+		return m.handleHistoryKey(msg)
+	}
 	switch msg.String() {
 	case "f2", "alt+2":
 		m.openPage(pageSettings)
+		return nil
+	case "f3", "alt+3":
+		m.openPage(pageHistory)
 		return nil
 	case "f1", "alt+1":
 		return nil
@@ -874,7 +926,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if msg.Y == 0 {
-		for _, target := range []page{pageDownloads, pageSettings} {
+		for _, target := range []page{pageDownloads, pageSettings, pageHistory} {
 			region := m.hit.tabs[target]
 			if region[1] > region[0] && msg.X >= region[0] && msg.X < region[1] {
 				m.openPage(target)
@@ -882,7 +934,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			}
 		}
 	}
-	if m.page == pageSettings {
+	if m.page == pageSettings || m.page == pageHistory {
 		return nil
 	}
 	switch {

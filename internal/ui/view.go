@@ -62,6 +62,9 @@ func (m *Model) View() string {
 	if m.page == pageSettings {
 		return m.settingsView()
 	}
+	if m.page == pageHistory {
+		return m.historyView()
+	}
 	H, W := m.height, m.width
 
 	sideLog := m.showLog && m.logFits()
@@ -205,6 +208,7 @@ func (m *Model) headerView() string {
 	}{
 		{pageDownloads, "Descargas"},
 		{pageSettings, "Ajustes"},
+		{pageHistory, "Historial"},
 	}
 	for index, tab := range tabs {
 		if index > 0 {
@@ -951,7 +955,7 @@ func cellsOf(line []rune) int {
 
 func (m *Model) footerView() string {
 	if m.page == pageSettings {
-		segments := []string{"F1 descargas", "↑↓ mover", "enter editar", "d quitar"}
+		segments := []string{"F1 descargas", "F3 historial", "↑↓ mover", "enter editar", "d quitar"}
 		tail := "q salir"
 		switch m.settings.mode {
 		case settingsEditOutDir:
@@ -967,10 +971,15 @@ func (m *Model) footerView() string {
 		}
 		return m.footerLine(segments, tail)
 	}
+	if m.page == pageHistory {
+		return m.footerLine([]string{
+			"F1 descargas", "F2 ajustes", "↑↓ mover", "enter/d re-encolar", "y copiar URL", "c limpiar historial",
+		}, "q salir")
+	}
 	return m.footerLine([]string{
 		"tab pane", "↑↓ move", "shift+↑↓ reorder", "enter pick", "← back", "d download", "e edit",
 		"s start", "space pausa", "x cancel", "f filter", "/ queue filter",
-		"l log", "F2 ajustes",
+		"l log", "F2 ajustes", "F3 historial",
 	}, "q quit")
 }
 
