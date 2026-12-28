@@ -113,16 +113,18 @@ func TestAggregateProgressOmittedWhenItDoesNotFit(t *testing.T) {
 		t.Errorf("summary should fit at width 100: %q", header)
 	}
 
-	model.Update(tea.WindowSizeMsg{Width: 70, Height: 22})
+	// 76x24 is the minimum valid TUI size (S8); below it the whole screen
+	// shows the too-small state instead of the normal layout.
+	model.Update(tea.WindowSizeMsg{Width: 76, Height: 24})
 	header = headerLine(model)
 	if strings.Contains(header, "descargando") {
-		t.Errorf("summary should be omitted at width 70: %q", header)
+		t.Errorf("summary should be omitted at width 76: %q", header)
 	}
 	if !strings.Contains(header, "/home/someone/Downloads") {
-		t.Errorf("output dir should still fit at width 70: %q", header)
+		t.Errorf("output dir should still fit at width 76: %q", header)
 	}
-	if got := ansi.StringWidth(header); got > 70 {
-		t.Errorf("header width = %d, want <= 70: %q", got, header)
+	if got := ansi.StringWidth(header); got > 76 {
+		t.Errorf("header width = %d, want <= 76: %q", got, header)
 	}
 }
 
