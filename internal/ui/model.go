@@ -180,9 +180,10 @@ type Model struct {
 	// events land on the right row. It is recomputed on every render.
 	hit hitRegions
 
-	logLines []logEntry
-	notice   string
-	noticeAt time.Time
+	logLines   []logEntry
+	notice     string
+	noticeKind noticeKind
+	noticeAt   time.Time
 
 	manager *ytdlp.Manager
 	store   *store.Store
@@ -660,7 +661,7 @@ func (m *Model) applyAnalysis(msg analyzeMsg) tea.Cmd {
 		// The log wraps this in full; only the status cell is short.
 		job.Error = truncate(msg.err.Error(), 2000)
 		m.writeLog("error", fmt.Sprintf("no se pudo analizar %s: %s", job.URL, job.Error))
-		m.notify("No se pudo analizar: " + job.Error)
+		m.notifyError("No se pudo analizar: " + job.Error)
 		m.refreshDerived()
 		return nil
 	}
@@ -673,7 +674,8 @@ func (m *Model) applyAnalysis(msg analyzeMsg) tea.Cmd {
 		return tea.Batch(expanded...)
 	}
 	if job.Status == format.Error {
-		m.notify(job.Error)
+		m.writeLog("error", job.Error)
+		m.notifyError(job.Error)
 	}
 	return nil
 }
@@ -1392,9 +1394,11 @@ func (m *Model) openSubtitlePicker(uid int) {
 	}
 	if len(m.availableSubtitleTracks(job)) == 0 {
 		if strings.TrimSpace(m.subtitleLangs) != "" && len(job.Subtitles) > 0 {
-			m.notify("No hay subtítulos disponibles en los idiomas configurados.")
+			m.writeLog("warn", "No hay subtítulos disponibles en los idiomas configurados.")
+			m.notifyWarn("No hay subtítulos disponibles en los idiomas configurados.")
 		} else {
-			m.notify("Este video no tiene subtítulos disponibles.")
+			m.writeLog("warn", "Este video no tiene subtítulos disponibles.")
+			m.notifyWarn("Este video no tiene subtítulos disponibles.")
 		}
 		return
 	}
@@ -1405,11 +1409,14 @@ func (m *Model) openSubtitlePicker(uid int) {
 func (m *Model) download() tea.Cmd {
 	job := m.focusedJob()
 	if job == nil {
-		m.notify("Nada seleccionado.")
+		m.writeLog("warn", "Nada seleccionado.")
+		m.notifyWarn("Nada seleccionado.")
 		return nil
 	}
 	if job.Status == format.Downloading {
-		m.notify("Ya se está descargando.")
+		m.writeLog("warn", "Ya se está descargando.")
+		m.notifyWarn("Ya se está descargando.")
+
 		return nil
 	}
 	m.ensureSelection(job)
@@ -1498,14 +1505,15 @@ func (m *Model) missingFFmpegHint(container string) string {
 // notice, so the user can act instead of seeing a silent failure.
 func (m *Model) blockOnMissingFFmpeg() {
 	hint := m.missingFFmpegHint(m.mergeFormat)
-	m.notify(hint)
 	m.writeLog("warn", "ffmpeg: "+hint)
+	m.notifyWarn(hint)
 }
 
 func (m *Model) cancelJob() tea.Cmd {
 	job := m.focusedJob()
 	if job == nil || (job.Status != format.Downloading && job.Status != format.Paused) {
-		m.notify("Nada para cancelar.")
+		m.writeLog("warn", "Nada para cancelar.")
+		m.notifyWarn("Nada para cancelar.")
 		return nil
 	}
 	job.Status = format.Cancelled
@@ -1959,9 +1967,50 @@ func (m *Model) writeLog(level, text string) {
 	}
 }
 
+type noticeKind int
+
+const (
+	noticeWarn noticeKind = iota
+	noticeError
+)
+
 func (m *Model) notify(text string) {
+	m.setNotice(noticeWarn, text)
+}
+
+func (m *Model) notifyWarn(text string) {
+	m.setNotice(noticeWarn, text)
+}
+
+func (m *Model) notifyError(text string) {
+	m.setNotice(noticeError, text)
+}
+
+func (m *Model) notifyErrorLog(logLevel, text string) {
+	m.writeLog(logLevel, text)
+	m.setNotice(noticeError, text)
+}
+
+func (m *Model) notifyWarnLog(logLevel, text string) {
+	m.writeLog(logLevel, text)
+	m.setNotice(noticeWarn, text)
+}
+
+func (m *Model) setNotice(kind noticeKind, text string) {
 	m.notice = text
+	m.noticeKind = kind
 	m.noticeAt = time.Now()
+}
+
+func (m *Model) noticeText() string {
+	if m.notice == "" {
+		return ""
+	}
+	prefix := "aviso:"
+	if m.noticeKind == noticeError {
+		prefix = "error:"
+	}
+	return prefix + " " + m.notice
 }
 
 // NoticeCmd clears the footer notice after a delay.

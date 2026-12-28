@@ -160,9 +160,11 @@ func (m *Model) warnIfSubtitleSideEmpty(ed *editor) {
 	}
 	if len(ed.subs) <= 1 {
 		if strings.TrimSpace(m.subtitleLangs) != "" && len(ed.job.Subtitles) > 0 {
-			m.notify("No hay subtítulos disponibles en los idiomas configurados.")
+			m.writeLog("warn", "No hay subtítulos disponibles en los idiomas configurados.")
+			m.notifyWarn("No hay subtítulos disponibles en los idiomas configurados.")
 		} else {
-			m.notify("Este video no tiene subtítulos disponibles.")
+			m.writeLog("warn", "Este video no tiene subtítulos disponibles.")
+			m.notifyWarn("Este video no tiene subtítulos disponibles.")
 		}
 	}
 }
