@@ -649,6 +649,7 @@ func TestViewIsEmptyQueueSafe(t *testing.T) {
 	model := newModel(t, Options{})
 	view := model.View()
 	if !strings.Contains(view, "(vacía") || !strings.Contains(view, "salir") {
+
 		t.Errorf("empty queue view:\n%s", view)
 	}
 }

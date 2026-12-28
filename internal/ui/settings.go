@@ -136,6 +136,8 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 	switch key {
 	case "q":
 		return m.quit()
+	case "?":
+		m.showHelp = true
 	case "esc":
 		if m.ffmpegInstalling {
 			m.cancelFFmpegInstall()

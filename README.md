@@ -126,20 +126,23 @@ defaults can be set with `YTD_NO_MOUSE`, `YTD_NO_ALT_SCREEN`, and `YTD_NO_BELL`
 | `Ctrl+V` | paste the clipboard into the focused field (URL bar, filter or output folder) |
 | `Tab` / `Shift+Tab` | move focus between panels |
 | `↑` `↓` `k` `j` | move through the queue or a list |
+| `PgUp` `PgDn` | move by page |
+| `Home` `End` `g` `G` | jump to start/end |
 | `←` / `Esc` | go back |
+| `Shift+↑` / `Shift+↓` | reorder the queue row to change download priority |
 | `e` | analyze the row; on an analyzed row, edit its streams |
 | `d` | download the focused row |
 | `s` | download every loaded, failed, cancelled or paused row |
-| `space` | pause or resume the focused row |
+| `Space` | pause/resume the focused row |
 | `x` | cancel the focused download |
 | `Delete` / `Backspace` | remove the row (cancelling it if needed) |
 | `c` | show only streams compatible with the merge container |
 | `r` | reset the choice to the recommended streams |
 | `f` | filter the explorer (`1080`, `av1`, `opus`, `muxed`…) |
 | `/` | filter the queue (title, channel, URL, status) |
-| `Shift+↑` / `Shift+↓` | reorder the queue row to change download priority |
 | `o` / `h` / `p` | cycle container ext, toggle HLS, only sized |
 | `l` | show or hide the log |
+| `?` | open help |
 | `F2` / click `Ajustes` | open the settings page |
 | `F1` / click `Descargas` | back to the queue |
 | `q` | quit (`Ctrl+C` works everywhere) |
@@ -147,9 +150,8 @@ defaults can be set with `YTD_NO_MOUSE`, `YTD_NO_ALT_SCREEN`, and `YTD_NO_BELL`
 In the editor: `Tab` switches video/audio/subtitles, `↑↓` move, `i` or `space`
 reveals incompatible streams, `Enter` applies, `Esc` cancels.
 
-In `Ajustes`: `↑↓` choose a setting, `Enter` edits the output folder, opens the
-browser list, or installs `ffmpeg`; `d` removes the managed `ffmpeg` copy; `Esc`
-cancels (or stops a running install); `F1` returns to the queue.
+In `Ajustes`: `↑↓` choose a setting, `Enter` edits/chooses, `d` removes the managed
+`ffmpeg` copy, `Esc` cancels (or stops a running install), `?` opens help, `F1` returns to the queue.
 
 ## Settings
 
