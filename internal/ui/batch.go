@@ -13,7 +13,7 @@ import (
 
 // terminalAlertText rings the terminal bell and asks the terminal for a
 // desktop notification through OSC 9.
-const terminalAlertText = "\a\x1b]9;ytd: downloads finished\a"
+const terminalAlertText = "\a\x1b]9;ytd: descargas finalizadas\a"
 
 // emitTerminalAlert writes terminalAlertText to the terminal. Tests replace it
 // so they can observe the alert without emitting escape codes; redirected
@@ -152,10 +152,10 @@ func (m *Model) finishBatch() {
 	m.batchDone = 0
 	m.batchFailed = 0
 	emitTerminalAlert()
-	summary := fmt.Sprintf("Batch finished: %d done.", done)
+	summary := fmt.Sprintf("Lote terminado: %d listo(s).", done)
 	level := "ok"
 	if failed > 0 {
-		summary = fmt.Sprintf("Batch finished: %d done, %d failed.", done, failed)
+		summary = fmt.Sprintf("Lote terminado: %d listo(s), %d fallido(s).", done, failed)
 		level = "warn"
 	}
 	m.writeLog(level, summary)

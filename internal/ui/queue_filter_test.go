@@ -42,7 +42,7 @@ func TestQueueFilterNarrowsAndNavigatesMatches(t *testing.T) {
 	}
 
 	view := model.View()
-	if lineContaining(view, "queue · 2/3") == "" {
+	if lineContaining(view, "cola · 2/3") == "" {
 		t.Errorf("queue title should show the match count:\n%s", view)
 	}
 	if lineContaining(view, "Beta two") != "" {
@@ -128,7 +128,7 @@ func TestQueueFilterZeroMatchesIsSafe(t *testing.T) {
 		t.Error("a filtered-out queue must have no focused row")
 	}
 	view := model.View()
-	if !strings.Contains(view, "no rows match") {
+	if !strings.Contains(view, "ninguna fila coincide") {
 		t.Errorf("zero matches should be explained:\n%s", view)
 	}
 

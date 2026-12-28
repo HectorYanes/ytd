@@ -114,29 +114,31 @@ ffmpeg is optional.
 | --- | --- |
 | `Enter` (URL bar) | queue every URL in the bar |
 | `Enter` (queue row) | open the format explorer; on a `completado` row, open its output folder |
+| `Enter` (explorer) | pick the selected video/audio format |
 | `y` | copy the path of a `completado` row |
 | `Ctrl+V` | paste the clipboard into the focused field (URL bar, filter or output folder) |
-| `↓` / `Tab` | leave the URL bar, enter the queue |
-| `↑` `↓` `k` `j` | move through the queue |
+| `Tab` / `Shift+Tab` | move focus between panels |
+| `↑` `↓` `k` `j` | move through the queue or a list |
+| `←` / `Esc` | go back |
 | `e` | analyze the row; on an analyzed row, edit its streams |
-| `v` / `a` | take the explorer's current row as video / audio-only |
 | `d` | download the focused row |
-| `s` | download every loaded, failed or cancelled row |
+| `s` | download every loaded, failed, cancelled or paused row |
+| `space` | pause or resume the focused row |
 | `x` | cancel the focused download |
-| `delete` | remove the row (cancelling it if needed) |
+| `Delete` / `Backspace` | remove the row (cancelling it if needed) |
 | `c` | show only streams compatible with the merge container |
 | `r` | reset the choice to the recommended streams |
 | `f` | filter the explorer (`1080`, `av1`, `opus`, `muxed`…) |
-| `/` | filter the queue (title, uploader, URL, status) |
+| `/` | filter the queue (title, channel, URL, status) |
 | `Shift+↑` / `Shift+↓` | reorder the queue row to change download priority |
-| `i` / `o` / `h` / `p` | cycle kind, cycle ext, toggle HLS, only sized |
+| `o` / `h` / `p` | cycle container ext, toggle HLS, only sized |
 | `l` | show or hide the log |
 | `F2` / click `Ajustes` | open the settings page |
 | `F1` / click `Descargas` | back to the queue |
 | `q` | quit (`Ctrl+C` works everywhere) |
 
-In the editor: `Tab` switches video/audio, `↑↓` move, `i` reveals incompatible
-streams, `Enter` applies, `Esc` cancels.
+In the editor: `Tab` switches video/audio/subtitles, `↑↓` move, `i` or `space`
+reveals incompatible streams, `Enter` applies, `Esc` cancels.
 
 In `Ajustes`: `↑↓` choose a setting, `Enter` edits the output folder, opens the
 browser list, or installs `ffmpeg`; `d` removes the managed `ffmpeg` copy; `Esc`

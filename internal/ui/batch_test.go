@@ -203,12 +203,12 @@ func TestBatchAlertFiresWhenLastDownloadFinishes(t *testing.T) {
 	if *alerts != 1 {
 		t.Fatalf("batch alert count = %d, want 1", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 2 done.") {
+	if !strings.Contains(model.notice, "Lote terminado: 2 listo(s).") {
 		t.Errorf("notice = %q, want the batch result", model.notice)
 	}
 	entryOK := false
 	for _, entry := range model.logLines {
-		if entry.level == "ok" && strings.Contains(entry.text, "Batch finished: 2 done.") {
+		if entry.level == "ok" && strings.Contains(entry.text, "Lote terminado: 2 listo(s).") {
 			entryOK = true
 		}
 	}
@@ -245,12 +245,12 @@ func TestBatchAlertReportsFailures(t *testing.T) {
 	if *alerts != 1 {
 		t.Fatalf("batch alert count = %d, want 1", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 1 done, 1 failed.") {
+	if !strings.Contains(model.notice, "Lote terminado: 1 listo(s), 1 fallido(s).") {
 		t.Errorf("notice = %q", model.notice)
 	}
 	warned := false
 	for _, entry := range model.logLines {
-		if entry.level == "warn" && strings.Contains(entry.text, "Batch finished: 1 done, 1 failed.") {
+		if entry.level == "warn" && strings.Contains(entry.text, "Lote terminado: 1 listo(s), 1 fallido(s).") {
 			warned = true
 		}
 	}
@@ -303,7 +303,7 @@ func TestBatchAlertDoesNotFireOnCancelAndResetsTheBatch(t *testing.T) {
 	if *alerts != 1 {
 		t.Fatalf("alert count after the new batch = %d, want 1", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 1 done.") {
+	if !strings.Contains(model.notice, "Lote terminado: 1 listo(s).") {
 		t.Errorf("notice = %q, want a fresh one-row batch", model.notice)
 	}
 }
@@ -377,7 +377,7 @@ func TestBatchAlertWaitsForTheManagerToBeIdle(t *testing.T) {
 	if *alerts != 1 {
 		t.Fatalf("alert count once the manager finished = %d, want 1", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 2 done.") {
+	if !strings.Contains(model.notice, "Lote terminado: 2 listo(s).") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }

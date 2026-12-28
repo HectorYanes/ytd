@@ -54,7 +54,7 @@ func TestTabsSwitchAndRender(t *testing.T) {
 	if model.page != pageDownloads {
 		t.Errorf("F1 left the page at %v", model.page)
 	}
-	if !strings.Contains(model.View(), "queue") {
+	if !strings.Contains(model.View(), "cola") {
 		t.Error("the downloads page should be back")
 	}
 }
