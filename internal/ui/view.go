@@ -1068,7 +1068,7 @@ func (m *Model) footerLine(segments []string, tail string) string {
 	}
 	notice := m.noticeText()
 	// Reserve room for the notice so it can be shown, while keeping the full
-	// footer (segments + tail) visible. The tail is always kept.
+	// footer (segments + tail) visible. The footer/keymaps are never truncated.
 	reserved := min(lipgloss.Width(notice)+2, max(16, m.width/3))
 	full := m.fullFooterLine(segments, tail, reserved)
 	fullWidth := lipgloss.Width(full)
@@ -1079,7 +1079,7 @@ func (m *Model) footerLine(segments []string, tail string) string {
 		if m.noticeKind == noticeError {
 			style = errorStyle
 		}
-		return truncateANSI(style.Render(n)+"  "+footerStyle.Render(full), m.width)
+		return style.Render(n) + "  " + footerStyle.Render(full)
 	}
 	// Width is tight: keep the full footer visible and drop the notice.
 	return footerStyle.Render(truncate(m.fullFooterLine(segments, tail, 0), m.width))

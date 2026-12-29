@@ -2040,7 +2040,7 @@ func (m *Model) noticeText() string {
 // NoticeCmd clears the footer notice after a delay.
 func (m *Model) NoticeCmd() tea.Cmd {
 	at := m.noticeAt
-	return tea.Tick(6*time.Second, func(time.Time) tea.Msg { return noticeExpired{at: at} })
+	return tea.Tick(3*time.Second, func(time.Time) tea.Msg { return noticeExpired{at: at} })
 }
 
 // ---------------------------------------------------------------------------
