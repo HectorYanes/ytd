@@ -288,6 +288,33 @@ func TestExplorerShowsVideosAboveAndMuxedBelow(t *testing.T) {
 	}
 }
 
+func TestMuxedTableIsCappedAtTwoRows(t *testing.T) {
+	muxed := []format.Fmt{
+		{ID: "18", Ext: "mp4", Kind: format.Muxed, VCodec: "avc1.42001E", ACodec: "mp4a.40.2", Height: 360, Width: 640, Available: true},
+		{ID: "22", Ext: "mp4", Kind: format.Muxed, VCodec: "avc1.64001F", ACodec: "mp4a.40.2", Height: 720, Width: 1280, Available: true},
+		{ID: "43", Ext: "webm", Kind: format.Muxed, VCodec: "vp8", ACodec: "vorbis", Height: 360, Width: 640, Available: true},
+		{ID: "44", Ext: "webm", Kind: format.Muxed, VCodec: "vp8", ACodec: "vorbis", Height: 480, Width: 854, Available: true},
+	}
+	result := ytdlp.AnalyzeResult{
+		Info:    format.Info{Type: "video", ID: "abc", Title: "A video", Duration: 60},
+		Formats: append(fixtureFormats(), muxed...),
+	}
+	model := newModel(t, Options{})
+	analyzedRowWith(t, model, "https://example.test/a", result)
+	press(model, "right")
+
+	model.View()
+	if model.hit.muxed.rows > 2 {
+		t.Errorf("muxed table takes %d rows, want at most 2", model.hit.muxed.rows)
+	}
+	if model.hit.muxed.rows != 2 {
+		t.Errorf("muxed table = %d rows, want 2", model.hit.muxed.rows)
+	}
+	if model.hit.formats.rows < 5 {
+		t.Errorf("video table got %d rows, want the remaining height", model.hit.formats.rows)
+	}
+}
+
 func TestEnterPicksAVideoThenShowsTheCompatibleAudio(t *testing.T) {
 	model := newModel(t, Options{MergeFormat: "mp4"})
 	analyzedRow(t, model, "https://example.test/a")

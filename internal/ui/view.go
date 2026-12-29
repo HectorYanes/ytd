@@ -159,7 +159,14 @@ func (m *Model) View() string {
 	if len(m.muxed) > 0 {
 		muxedRows = formatRows
 		if stacked {
-			muxedRows = max(1, (formatRows-3)/2)
+			// Muxed rows are rare (usually just the 360p stream), so the
+			// muxed panel shows at most two rows and the video/audio panel
+			// keeps the rest of the height.
+			const maxMuxedRows = 2
+			muxedRows = min(len(m.muxed), maxMuxedRows)
+			if formatRows-3-muxedRows < 1 {
+				muxedRows = max(1, formatRows-4)
+			}
 			formatRows = max(1, formatRows-3-muxedRows)
 		}
 	}
@@ -659,12 +666,60 @@ func colsWidth(cols []colSpec) int {
 	return total + max(0, len(cols)-1)
 }
 
-// fitColumns keeps the columns that fit, dropping the least important ones
-// from the end.
+// fitColumns distributes available width equally across columns. The "sel"
+// column is kept fixed; the remaining width is shared by the other columns.
+// If columns would become too narrow, it drops the least important ones from
+// the end.
 func fitColumns(width int, cols []colSpec) []colSpec {
 	out := append([]colSpec(nil), cols...)
-	for len(out) > 3 && colsWidth(out) > width {
+	const minColWidth = 4
+	const selWidth = 3
+	fixedSel := len(out) > 0 && out[0].key == "sel"
+	for len(out) > 1 {
+		gaps := max(0, len(out)-1)
+		available := width - gaps
+		fixed := 0
+		flexible := len(out)
+		if fixedSel {
+			fixed = selWidth
+			flexible = len(out) - 1
+		}
+		if flexible <= 0 || (available-fixed)/max(1, flexible) >= minColWidth {
+			break
+		}
 		out = out[:len(out)-1]
+	}
+	if len(out) == 0 {
+		return out
+	}
+	gaps := max(0, len(out)-1)
+	available := width - gaps
+	if fixedSel {
+		flexible := len(out) - 1
+		if flexible <= 0 {
+			out[0].width = max(selWidth, available)
+			return out
+		}
+		remaining := max(flexible*minColWidth, available-selWidth)
+		base := remaining / flexible
+		extra := remaining % flexible
+		out[0].width = selWidth
+		for i := 1; i < len(out); i++ {
+			out[i].width = base
+			if (i - 1) < extra {
+				out[i].width++
+			}
+		}
+		return out
+	}
+	available = max(len(out)*minColWidth, available)
+	base := available / len(out)
+	extra := available % len(out)
+	for i := range out {
+		out[i].width = base
+		if i < extra {
+			out[i].width++
+		}
 	}
 	return out
 }
@@ -686,7 +741,10 @@ func audioColumns(width int) []colSpec {
 	return fitColumns(width, []colSpec{
 		{"sel", "sel", 3},
 		{"acodec", "acodec", 9},
+		{"ext", "ext", 5},
+		{"lang", "idioma", 7},
 		{"br", "br", 7},
+		{"quality", "calidad", 10},
 		{"size", "tamaño", 8},
 	})
 }
@@ -917,13 +975,16 @@ func (m *Model) formatValues(candidate format.Fmt) map[string]string {
 		}
 	}
 	return map[string]string{
-		"sel":    mark,
-		"res":    candidate.Resolution(),
-		"vcodec": firstNonEmpty(candidate.VCodecName(), "—"),
-		"acodec": firstNonEmpty(candidate.ACodecName(), "—"),
-		"fps":    fpsLabel(candidate),
-		"br":     format.HumanBitrate(candidate.TBR),
-		"size":   format.HumanSize(candidate.Size),
+		"sel":     mark,
+		"res":     candidate.Resolution(),
+		"vcodec":  firstNonEmpty(candidate.VCodecName(), "—"),
+		"acodec":  firstNonEmpty(candidate.ACodecName(), "—"),
+		"fps":     fpsLabel(candidate),
+		"br":      format.HumanBitrate(candidate.TBR),
+		"ext":     firstNonEmpty(candidate.Ext, "—"),
+		"lang":    firstNonEmpty(candidate.Language, "—"),
+		"quality": firstNonEmpty(candidate.Note, "—"),
+		"size":    format.HumanSize(candidate.Size),
 	}
 }
 
