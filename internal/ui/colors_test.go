@@ -264,3 +264,72 @@ func TestUISourceUsesHexColorLiteralsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyThemeSwitchesRepresentativeStyles(t *testing.T) {
+	t.Cleanup(func() { ApplyTheme(DefaultThemeName) })
+
+	previousDark := lipgloss.HasDarkBackground()
+	lipgloss.SetHasDarkBackground(true)
+	t.Cleanup(func() { lipgloss.SetHasDarkBackground(previousDark) })
+	trueColorProfile(t)
+
+	ApplyTheme("gentleman")
+
+	titleColors := parseSGR(titleStyle.Render("x"))
+	if got := uniqueStrings(titleColors.fg); !slices.Equal(got, []string{rgbName(t, "#7FB4CA")}) {
+		t.Errorf("gentleman titleStyle foreground = %v, want [%s]", got, rgbName(t, "#7FB4CA"))
+	}
+
+	statusColors := parseSGR(statusStyles[format.Error].Render("x"))
+	if got := uniqueStrings(statusColors.fg); !slices.Equal(got, []string{rgbName(t, "#CB7C94")}) {
+		t.Errorf("gentleman status error foreground = %v, want [%s]", got, rgbName(t, "#CB7C94"))
+	}
+
+	headerColors := parseSGR(headerStyle.Render("x"))
+	if got := uniqueStrings(headerColors.fg); !slices.Equal(got, []string{rgbName(t, "#F3F6F9")}) {
+		t.Errorf("gentleman headerStyle foreground = %v, want [%s]", got, rgbName(t, "#F3F6F9"))
+	}
+	if got := uniqueStrings(headerColors.bg); !slices.Equal(got, []string{rgbName(t, "#7FB4CA")}) {
+		t.Errorf("gentleman headerStyle background = %v, want [%s]", got, rgbName(t, "#7FB4CA"))
+	}
+
+	ApplyTheme(DefaultThemeName)
+	defaultTitle := parseSGR(titleStyle.Render("x"))
+	if got := uniqueStrings(defaultTitle.fg); !slices.Equal(got, []string{rgbName(t, "#A9C7EE")}) {
+		t.Errorf("default titleStyle foreground after reset = %v, want [%s]", got, rgbName(t, "#A9C7EE"))
+	}
+}
+
+func TestApplyThemeUnknownFallsBackToDefault(t *testing.T) {
+	t.Cleanup(func() { ApplyTheme(DefaultThemeName) })
+
+	ApplyTheme("gentleman")
+	ApplyTheme("nope-not-a-theme")
+
+	if got := CurrentTheme(); got != DefaultThemeName {
+		t.Fatalf("CurrentTheme() = %q, want %q", got, DefaultThemeName)
+	}
+
+	previousDark := lipgloss.HasDarkBackground()
+	lipgloss.SetHasDarkBackground(true)
+	t.Cleanup(func() { lipgloss.SetHasDarkBackground(previousDark) })
+	trueColorProfile(t)
+
+	titleColors := parseSGR(titleStyle.Render("x"))
+	if got := uniqueStrings(titleColors.fg); !slices.Equal(got, []string{rgbName(t, "#A9C7EE")}) {
+		t.Errorf("unknown theme titleStyle foreground = %v, want default [%s]", got, rgbName(t, "#A9C7EE"))
+	}
+}
+
+func TestThemeNamesIncludesDefaults(t *testing.T) {
+	t.Cleanup(func() { ApplyTheme(DefaultThemeName) })
+	names := ThemeNames()
+	for _, want := range []string{"default", "gentleman", "gentleman-cute", "monokai", "catppuccin", "kanagawa"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("ThemeNames() missing %q: %v", want, names)
+		}
+	}
+	if CurrentTheme() != DefaultThemeName {
+		t.Errorf("CurrentTheme() = %q, want %q", CurrentTheme(), DefaultThemeName)
+	}
+}
