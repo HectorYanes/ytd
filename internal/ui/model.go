@@ -243,6 +243,7 @@ func New(options Options) *Model {
 		}
 	}
 	saved, settingsWarning := store.LoadSettings(settingsPath)
+	ApplyTheme(saved.Theme)
 
 	outdir := options.OutDir
 	if outdir == "" {
@@ -1242,6 +1243,8 @@ func (m *Model) handleBodyKey(msg tea.KeyMsg) tea.Cmd {
 	case "p":
 		m.onlySize = !m.onlySize
 		m.refreshVisible()
+	case "t":
+		m.cycleTheme(1)
 	}
 	return nil
 }

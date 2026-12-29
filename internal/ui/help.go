@@ -35,6 +35,7 @@ var (
 	kbFilter      = keyBinding{"f", "filtrar"}
 	kbQueueFilter = keyBinding{"/", "cola"}
 	kbLog         = keyBinding{"l", "registro"}
+	kbTheme       = keyBinding{"t", "tema"}
 	kbSettings    = keyBinding{"F2", "ajustes"}
 	kbDownloads   = keyBinding{"F1", "descargas"}
 	kbHelp        = keyBinding{"?", "ayuda"}
@@ -68,7 +69,7 @@ var (
 func downloadsFooterBindings() []keyBinding {
 	return []keyBinding{
 		kbTab, kbMove, kbReorder, kbPick, kbBack, kbDownload, kbEdit,
-		kbStart, kbPause, kbCancel, kbFilter, kbQueueFilter, kbLog, kbSettings,
+		kbStart, kbPause, kbCancel, kbFilter, kbQueueFilter, kbLog, kbTheme, kbSettings,
 	}
 }
 
@@ -95,7 +96,7 @@ func helpSections() []keySection {
 		{
 			Title: "General",
 			Bindings: []keyBinding{
-				kbTab, kbHelp, kbQuit, kbCtrlC, kbSettings, kbDownloads, kbLog, kbPaste,
+				kbTab, kbHelp, kbQuit, kbCtrlC, kbSettings, kbDownloads, kbLog, kbTheme, kbPaste,
 			},
 		},
 		{

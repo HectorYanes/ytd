@@ -38,7 +38,8 @@ const (
 	settingsRowSubtitles     = 3
 	settingsRowSubtitleLangs = 4
 	settingsRowSubtitleMode  = 5
-	settingsRowCount         = 6
+	settingsRowTheme         = 6
+	settingsRowCount         = 7
 )
 
 // settingsState is the settings page's own cursor and widgets. It lives beside
@@ -149,13 +150,25 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 	case "f2", "alt+2":
 		// Already here.
 	case "up", "k", "shift+tab":
-		m.settings.row = max(0, m.settings.row-1)
+		r := m.settings.row - 1
+		for r >= 0 && !m.settingsRowVisible(r) {
+			r--
+		}
+		if r >= 0 {
+			m.settings.row = r
+		}
 	case "down", "j", "tab":
-		m.settings.row = min(m.settingsMaxRow(), m.settings.row+1)
+		r := m.settings.row + 1
+		for r <= settingsRowTheme && !m.settingsRowVisible(r) {
+			r++
+		}
+		if r <= settingsRowTheme {
+			m.settings.row = r
+		}
 	case "home", "g":
 		m.settings.row = 0
 	case "end", "G":
-		m.settings.row = m.settingsMaxRow()
+		m.settings.row = settingsRowTheme
 	case "d":
 		if m.settings.row == settingsRowPlugins {
 			if m.ffmpegInstalling || !ytdlp.HasManagedFFmpeg() {
@@ -182,6 +195,12 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 			if m.subtitlesEnabled {
 				m.toggleSubtitleMode()
 			}
+		case settingsRowTheme:
+			m.cycleTheme(1)
+		}
+	case "left":
+		if m.settings.row == settingsRowTheme {
+			m.cycleTheme(-1)
 		}
 	}
 	return nil
@@ -321,6 +340,7 @@ func (m *Model) saveSettings() {
 		SubtitlesEnabled: m.subtitlesEnabled,
 		SubtitleLangs:    m.subtitleLangs,
 		SubtitleMode:     m.subtitleMode,
+		Theme:            CurrentTheme(),
 	})
 	if err != nil {
 		m.writeLog("warn", "settings: no se pudo guardar: "+err.Error())
@@ -331,21 +351,49 @@ func (m *Model) syncSubtitleConfig() {
 	m.manager.SetSubtitleConfig(ytdlp.SubtitleConfig{Enabled: m.subtitlesEnabled, Mode: m.subtitleMode})
 }
 
-func (m *Model) settingsMaxRow() int {
-	if m.subtitlesEnabled {
-		return settingsRowSubtitleMode
+func (m *Model) settingsRowVisible(row int) bool {
+	if row == settingsRowSubtitleLangs || row == settingsRowSubtitleMode {
+		return m.subtitlesEnabled
 	}
-	return settingsRowSubtitles
+	return row >= 0 && row < settingsRowCount
+}
+
+func (m *Model) settingsMaxRow() int {
+	return settingsRowTheme
 }
 
 func (m *Model) clampSettingsRow() {
-	maxRow := m.settingsMaxRow()
-	if m.settings.row > maxRow {
-		m.settings.row = maxRow
+	if m.settings.row > settingsRowTheme {
+		m.settings.row = settingsRowTheme
 	}
 	if m.settings.row < 0 {
 		m.settings.row = 0
 	}
+	for m.settings.row > 0 && !m.settingsRowVisible(m.settings.row) {
+		m.settings.row--
+	}
+}
+
+func (m *Model) cycleTheme(delta int) {
+	names := ThemeNames()
+	if len(names) == 0 {
+		return
+	}
+	current := CurrentTheme()
+	index := 0
+	for i, name := range names {
+		if name == current {
+			index = i
+			break
+		}
+	}
+	next := (index + delta) % len(names)
+	if next < 0 {
+		next += len(names)
+	}
+	ApplyTheme(names[next])
+	m.saveSettings()
+	m.notify("Tema: " + CurrentTheme())
 }
 
 func (m *Model) toggleSubtitlesEnabled() {
@@ -653,6 +701,11 @@ func (m *Model) settingsPanel(rows int) []string {
 		add("    " + accentStyle.Render(m.subtitleModeLabel()))
 		add(dimStyle.Render("    Enter alterna (embeber requiere ffmpeg)"))
 	}
+
+	add("")
+	add(mark(settingsRowTheme) + titleStyle.Render("tema"))
+	add("    " + accentStyle.Render(CurrentTheme()))
+	add(dimStyle.Render("    Enter/←→ cambia"))
 
 	add("")
 	add(dimStyle.Render("  yt-dlp   " + m.ytdlpOrigin))
