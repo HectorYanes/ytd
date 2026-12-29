@@ -101,6 +101,7 @@ ytd URL [URL ...]            # queue these on start
 ytd -o ~/Videos -j 2 URL     # other output dir, two parallel downloads
 ytd --check                  # environment report, no TUI
 ytd --update                 # install the managed yt-dlp and deno when missing
+ytd --no-mouse --no-bell     # disable mouse capture and terminal alerts
 ```
 
 `--check` prints the version, the resolved yt-dlp (with its version), ffmpeg and
@@ -108,39 +109,50 @@ where it came from, the JavaScript runtime, the yt-dlp config it found, the merg
 container and the output directory. It exits non-zero when yt-dlp is missing;
 ffmpeg is optional.
 
+Terminal modes are opt-outable: `--no-mouse` disables mouse capture,
+`--no-alt-screen` keeps output in the normal screen buffer, and `--no-bell`
+suppresses the bell/desktop notification when a batch finishes. The same
+defaults can be set with `YTD_NO_MOUSE`, `YTD_NO_ALT_SCREEN`, and `YTD_NO_BELL`
+(`1`, `true`, `yes`, or `on`).
+
 ## Keys
 
 | key | action |
 | --- | --- |
 | `Enter` (URL bar) | queue every URL in the bar |
 | `Enter` (queue row) | open the format explorer; on a `completado` row, open its output folder |
+| `Enter` (explorer) | pick the selected video/audio format |
 | `y` | copy the path of a `completado` row |
 | `Ctrl+V` | paste the clipboard into the focused field (URL bar, filter or output folder) |
-| `↓` / `Tab` | leave the URL bar, enter the queue |
-| `↑` `↓` `k` `j` | move through the queue |
+| `Tab` / `Shift+Tab` | move focus between panels |
+| `↑` `↓` `k` `j` | move through the queue or a list |
+| `PgUp` `PgDn` | move by page |
+| `Home` `End` `g` `G` | jump to start/end |
+| `←` / `Esc` | go back |
+| `Shift+↑` / `Shift+↓` | reorder the queue row to change download priority |
 | `e` | analyze the row; on an analyzed row, edit its streams |
-| `v` / `a` | take the explorer's current row as video / audio-only |
 | `d` | download the focused row |
-| `s` | download every loaded, failed or cancelled row |
+| `s` | download every loaded, failed, cancelled or paused row |
+| `Space` | pause/resume the focused row |
 | `x` | cancel the focused download |
-| `delete` | remove the row (cancelling it if needed) |
+| `Delete` / `Backspace` | remove the row (cancelling it if needed) |
 | `c` | show only streams compatible with the merge container |
 | `r` | reset the choice to the recommended streams |
 | `f` | filter the explorer (`1080`, `av1`, `opus`, `muxed`…) |
-| `/` | filter the queue (title, uploader, URL, status) |
-| `Shift+↑` / `Shift+↓` | reorder the queue row to change download priority |
-| `i` / `o` / `h` / `p` | cycle kind, cycle ext, toggle HLS, only sized |
+| `/` | filter the queue (title, channel, URL, status) |
+| `o` / `h` / `p` | cycle container ext, toggle HLS, only sized |
 | `l` | show or hide the log |
+| `?` | open help |
 | `F2` / click `Ajustes` | open the settings page |
+| `F3` / click `Historial` | open the download history page |
 | `F1` / click `Descargas` | back to the queue |
 | `q` | quit (`Ctrl+C` works everywhere) |
 
-In the editor: `Tab` switches video/audio, `↑↓` move, `i` reveals incompatible
-streams, `Enter` applies, `Esc` cancels.
+In the editor: `Tab` switches video/audio/subtitles, `↑↓` move, `i` or `space`
+reveals incompatible streams, `Enter` applies, `Esc` cancels.
 
-In `Ajustes`: `↑↓` choose a setting, `Enter` edits the output folder, opens the
-browser list, or installs `ffmpeg`; `d` removes the managed `ffmpeg` copy; `Esc`
-cancels (or stops a running install); `F1` returns to the queue.
+In `Ajustes`: `↑↓` choose a setting, `Enter` edits/chooses, `d` removes the managed
+`ffmpeg` copy, `Esc` cancels (or stops a running install), `?` opens help, `F1` returns to the queue.
 
 ## Settings
 

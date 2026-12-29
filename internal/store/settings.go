@@ -26,6 +26,7 @@ type Settings struct {
 	SubtitlesEnabled bool   `json:"subtitles_enabled"`
 	SubtitleLangs    string `json:"subtitle_langs"`
 	SubtitleMode     string `json:"subtitle_mode"`
+	Theme            string `json:"theme"`
 }
 
 type settingsFile struct {
@@ -62,12 +63,17 @@ func LoadSettings(path string) (Settings, string) {
 	if mode != SubtitleModeEmbed {
 		mode = SubtitleModeSidecar
 	}
+	theme := file.Theme
+	if theme == "" {
+		theme = "default"
+	}
 	return Settings{
 		OutDir:           file.OutDir,
 		CookiesBrowser:   file.CookiesBrowser,
 		SubtitlesEnabled: file.SubtitlesEnabled,
 		SubtitleLangs:    file.SubtitleLangs,
 		SubtitleMode:     mode,
+		Theme:            theme,
 	}, ""
 }
 

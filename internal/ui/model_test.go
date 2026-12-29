@@ -167,7 +167,7 @@ func TestAddURLRejectsDuplicates(t *testing.T) {
 	if len(model.jobs) != 1 {
 		t.Fatalf("jobs = %d, want 1", len(model.jobs))
 	}
-	if !strings.Contains(model.notice, "already in the queue") {
+	if !strings.Contains(model.notice, "ya está en la cola") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }
@@ -280,11 +280,38 @@ func TestExplorerShowsVideosAboveAndMuxedBelow(t *testing.T) {
 	}
 
 	view := model.View()
-	if lineContaining(view, "╭─ videos") == "" {
+	if lineContaining(view, "╭─ videos") == "" && lineContaining(view, "╭─ › videos") == "" {
 		t.Errorf("no video table:\n%s", view)
 	}
 	if lineContaining(view, "╭─ muxed") == "" {
 		t.Errorf("no muxed table:\n%s", view)
+	}
+}
+
+func TestMuxedTableIsCappedAtTwoRows(t *testing.T) {
+	muxed := []format.Fmt{
+		{ID: "18", Ext: "mp4", Kind: format.Muxed, VCodec: "avc1.42001E", ACodec: "mp4a.40.2", Height: 360, Width: 640, Available: true},
+		{ID: "22", Ext: "mp4", Kind: format.Muxed, VCodec: "avc1.64001F", ACodec: "mp4a.40.2", Height: 720, Width: 1280, Available: true},
+		{ID: "43", Ext: "webm", Kind: format.Muxed, VCodec: "vp8", ACodec: "vorbis", Height: 360, Width: 640, Available: true},
+		{ID: "44", Ext: "webm", Kind: format.Muxed, VCodec: "vp8", ACodec: "vorbis", Height: 480, Width: 854, Available: true},
+	}
+	result := ytdlp.AnalyzeResult{
+		Info:    format.Info{Type: "video", ID: "abc", Title: "A video", Duration: 60},
+		Formats: append(fixtureFormats(), muxed...),
+	}
+	model := newModel(t, Options{})
+	analyzedRowWith(t, model, "https://example.test/a", result)
+	press(model, "right")
+
+	model.View()
+	if model.hit.muxed.rows > 2 {
+		t.Errorf("muxed table takes %d rows, want at most 2", model.hit.muxed.rows)
+	}
+	if model.hit.muxed.rows != 2 {
+		t.Errorf("muxed table = %d rows, want 2", model.hit.muxed.rows)
+	}
+	if model.hit.formats.rows < 5 {
+		t.Errorf("video table got %d rows, want the remaining height", model.hit.formats.rows)
 	}
 }
 
@@ -310,7 +337,7 @@ func TestEnterPicksAVideoThenShowsTheCompatibleAudio(t *testing.T) {
 	if job.AudioID != "140" {
 		t.Errorf("audio = %q, want the compatible default 140", job.AudioID)
 	}
-	if lineContaining(model.View(), "╭─ audio") == "" {
+	if lineContaining(model.View(), "╭─ audio") == "" && lineContaining(model.View(), "╭─ › audio") == "" {
 		t.Error("the top table is not titled audio")
 	}
 }
@@ -449,15 +476,43 @@ func TestDeleteRemovesTheRow(t *testing.T) {
 	analyzedRow(t, model, "https://example.test/a")
 	analyzedRow(t, model, "https://example.test/b")
 	press(model, "delete")
+	if model.confirm == nil || model.confirm.kind != confirmDeleteJob {
+		t.Fatal("delete should open a confirmation")
+	}
+	press(model, "y")
+	if model.confirm != nil {
+		t.Fatal("confirm should close after accepting")
+	}
 	if len(model.jobs) != 1 || model.jobs[0].URL != "https://example.test/a" {
 		t.Errorf("jobs after delete = %+v", model.jobs)
 	}
 	press(model, "delete")
+	press(model, "enter")
 	if len(model.jobs) != 0 {
 		t.Errorf("jobs after deleting everything = %d", len(model.jobs))
 	}
 	if model.focusedJob() != nil {
 		t.Error("an empty queue must have no focused row")
+	}
+}
+
+func TestDeleteCancelLeavesQueueUntouched(t *testing.T) {
+	model := newModel(t, Options{})
+	analyzedRow(t, model, "https://example.test/a")
+	analyzedRow(t, model, "https://example.test/b")
+	press(model, "delete")
+	if model.confirm == nil {
+		t.Fatal("delete should open a confirmation")
+	}
+	press(model, "n")
+	if model.confirm != nil {
+		t.Fatal("cancel should close the confirmation")
+	}
+	if len(model.jobs) != 2 {
+		t.Fatalf("jobs after cancel = %d, want 2", len(model.jobs))
+	}
+	if model.jobs[0].URL != "https://example.test/a" || model.jobs[1].URL != "https://example.test/b" {
+		t.Errorf("jobs changed after cancel: %+v", model.jobs)
 	}
 }
 
@@ -525,7 +580,7 @@ func TestUnanalyzedRowAsksForAnalysisFirst(t *testing.T) {
 	if model.editor != nil {
 		t.Error("the editor opened on an unanalyzed row")
 	}
-	if !strings.Contains(model.notice, "Analyzing") {
+	if !strings.Contains(model.notice, "Analizando") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }
@@ -548,7 +603,7 @@ func TestPlaylistExpandsIntoOneRowPerEntry(t *testing.T) {
 	if model.jobs[1].Status != format.Error || !strings.Contains(model.jobs[1].Error, "private") {
 		t.Errorf("private row = %+v", model.jobs[1])
 	}
-	if !strings.Contains(model.notice, "2 rows") {
+	if !strings.Contains(model.notice, "2 filas") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }
@@ -595,7 +650,7 @@ func TestManagerSnapshotUpdatesTheRowAndLog(t *testing.T) {
 	}
 	found := false
 	for _, entry := range model.logLines {
-		if entry.level == "ok" && strings.Contains(entry.text, "done") {
+		if entry.level == "ok" && strings.Contains(entry.text, "listo") {
 			found = true
 		}
 	}
@@ -629,7 +684,7 @@ func TestCancelOnlyAppliesToDownloadingRows(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
 	press(model, "x")
-	if !strings.Contains(model.notice, "Nothing to cancel") {
+	if !strings.Contains(model.notice, "Nada para cancelar") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }
@@ -638,7 +693,7 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
 	view := model.View()
-	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1920 x 1080", "quit"} {
+	for _, want := range []string{"Descargas", "Ajustes", "título", "calidad", "cargada", "1920 x 1080", "salir"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view is missing %q:\n%s", want, view)
 		}
@@ -648,7 +703,8 @@ func TestViewShowsTheQueueAndTheFooter(t *testing.T) {
 func TestViewIsEmptyQueueSafe(t *testing.T) {
 	model := newModel(t, Options{})
 	view := model.View()
-	if !strings.Contains(view, "(empty") || !strings.Contains(view, "quit") {
+	if !strings.Contains(view, "(vacía") || !strings.Contains(view, "salir") {
+
 		t.Errorf("empty queue view:\n%s", view)
 	}
 }
@@ -675,17 +731,17 @@ func TestLogPaneToggles(t *testing.T) {
 func TestLogHidesItselfOnASmallTerminal(t *testing.T) {
 	model := newModel(t, Options{})
 	analyzedRow(t, model, "https://example.test/a")
-	if !strings.Contains(model.View(), "╭─ log") {
+	if !strings.Contains(model.View(), "╭─ registro") {
 		t.Fatalf("the log should be open at 120x40:\n%s", model.View())
 	}
 
 	model.Update(tea.WindowSizeMsg{Width: 70, Height: 22})
-	if strings.Contains(model.View(), "╭─ log") {
+	if strings.Contains(model.View(), "╭─ registro") {
 		t.Error("the log should hide when the terminal has no room for it")
 	}
 	press(model, "l")
 	press(model, "l")
-	if strings.Contains(model.View(), "╭─ log") {
+	if strings.Contains(model.View(), "╭─ registro") {
 		t.Error("toggling the log cannot force it into a terminal that is too small")
 	}
 }
@@ -796,7 +852,7 @@ func TestMissingDenoRuntimeIsReported(t *testing.T) {
 	// The machine running these tests may or may not have deno; assert that the
 	// log renders the warning when it is missing.
 	if model.jsRuntime == "" {
-		if !strings.Contains(model.View(), "deno runtime") {
+		if !strings.Contains(model.View(), "No se encontró deno") {
 			t.Error("the view should warn about the missing deno runtime")
 		}
 	}
@@ -991,7 +1047,7 @@ func TestMainColumnKeepsOnlyThePanels(t *testing.T) {
 			t.Errorf("the repeated meta line is still rendered (%q):\n%s", gone, view)
 		}
 	}
-	for _, want := range []string{"queue · 1", "videos", "muxed"} {
+	for _, want := range []string{"cola · 1", "videos", "muxed"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view is missing %q:\n%s", want, view)
 		}
@@ -1057,11 +1113,11 @@ func TestPanelsAreBorderedAndTheLogIsVertical(t *testing.T) {
 	analyzedRow(t, model, "https://example.test/a")
 
 	view := model.View()
-	queueBox := lineContaining(view, "╭─ queue")
-	if queueBox == "" {
+	queueBox := lineContaining(view, "cola")
+	if queueBox == "" || !strings.Contains(queueBox, "╭─") {
 		t.Fatalf("no queue box:\n%s", view)
 	}
-	if !strings.Contains(queueBox, "╭─ log") {
+	if !strings.Contains(queueBox, "╭─ registro") {
 		t.Errorf("the log is not a vertical panel beside the queue: %q", queueBox)
 	}
 	for _, want := range []string{"╭─ videos", "╭─ muxed", "╮", "╯", "│"} {
@@ -1128,7 +1184,7 @@ func TestRestoredDownloadIsQueuedAgain(t *testing.T) {
 	if model.jobs[0].Status != format.Loaded {
 		t.Errorf("an interrupted download must come back queued, status = %q", model.jobs[0].Status)
 	}
-	if !strings.Contains(model.logText(), "resuming 1") {
+	if !strings.Contains(model.logText(), "reanudando 1") {
 		t.Errorf("the interrupted download was not re-queued: %v", model.logLines)
 	}
 	waitManager(t, model)
@@ -1193,6 +1249,18 @@ func TestLayoutFitsEveryTerminalSize(t *testing.T) {
 					t.Errorf("%dx%d log=%v: line is %d wide: %q", size[0], size[1], log, width, line)
 				}
 			}
+
+			model.openConfirmDelete(model.jobs[0].UID, model.jobs[0].Label(50))
+			confirmLines := strings.Split(model.View(), "\n")
+			if len(confirmLines) != size[1] {
+				t.Errorf("%dx%d confirm: %d lines", size[0], size[1], len(confirmLines))
+			}
+			for _, line := range confirmLines {
+				if width := ansi.StringWidth(line); width > size[0] {
+					t.Errorf("%dx%d confirm: line is %d wide: %q", size[0], size[1], width, line)
+				}
+			}
+			model.confirm = nil
 		}
 	}
 }
@@ -1223,7 +1291,7 @@ func TestVideoAndMuxedTablesDropTheConstantColumns(t *testing.T) {
 			t.Errorf("the video table still shows %q: %q", unwanted, video)
 		}
 	}
-	for _, want := range []string{"res", "vcodec", "fps", "size"} {
+	for _, want := range []string{"res", "vcodec", "fps", "tamaño"} {
 		if !strings.Contains(video, want) {
 			t.Errorf("the video table lost %q: %q", want, video)
 		}
@@ -1426,6 +1494,10 @@ func TestDeleteKeepsTheFinishedOutputFileAndClearsStaging(t *testing.T) {
 	}
 
 	press(model, "delete")
+	if model.confirm == nil || model.confirm.kind != confirmDeleteJob {
+		t.Fatal("delete should ask for confirmation")
+	}
+	press(model, "y")
 
 	if len(model.jobs) != 0 {
 		t.Fatalf("jobs after delete = %d, want 0", len(model.jobs))
@@ -1436,6 +1508,49 @@ func TestDeleteKeepsTheFinishedOutputFileAndClearsStaging(t *testing.T) {
 	if _, err := os.Stat(staging); !os.IsNotExist(err) {
 		t.Error("the deleted row kept its staging dir")
 	}
+}
+
+func TestDeleteCancelLeavesRunningDownloadAndFilesUntouched(t *testing.T) {
+	outDir := t.TempDir()
+	started := make(chan struct{})
+	model := newModel(t, Options{OutDir: outDir, Spawn: blockingSpawn(started)})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	job := model.jobs[0]
+	job.Status = format.Downloading
+	if added := model.manager.Submit(job); added != 1 {
+		t.Fatalf("submitted = %d, want 1", added)
+	}
+	<-started
+	staging := model.manager.StagingDir(job.UID)
+	partial := filepath.Join(staging, "a.mp4.part")
+	if err := os.WriteFile(partial, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	press(model, "delete")
+	if model.confirm == nil || model.confirm.kind != confirmDeleteJob {
+		t.Fatal("delete should ask for confirmation")
+	}
+	press(model, "esc")
+	if model.confirm != nil {
+		t.Fatal("esc should close the confirmation")
+	}
+	if len(model.jobs) != 1 {
+		t.Fatalf("jobs after cancel = %d, want 1", len(model.jobs))
+	}
+	if model.jobs[0].UID != job.UID {
+		t.Fatalf("row changed after cancel: %+v", model.jobs[0])
+	}
+	if _, err := os.Stat(partial); err != nil {
+		t.Fatalf("cancel removed the partial: %v", err)
+	}
+	if _, tracked := model.manager.Snapshot(job.UID); !tracked {
+		t.Error("cancel removed the job from the manager")
+	}
+
+	model.manager.KillAll()
+	waitManager(t, model)
 }
 
 func TestDeleteCancelsTheRunningDownloadAndClearsStaging(t *testing.T) {
@@ -1456,6 +1571,10 @@ func TestDeleteCancelsTheRunningDownloadAndClearsStaging(t *testing.T) {
 	}
 
 	press(model, "delete")
+	if model.confirm == nil || model.confirm.kind != confirmDeleteJob {
+		t.Fatal("delete should ask for confirmation")
+	}
+	press(model, "y")
 	waitManager(t, model)
 
 	if len(model.jobs) != 0 {
@@ -1500,6 +1619,10 @@ func TestDeleteOfAQueuedRowNeverStartsIt(t *testing.T) {
 	model.focus = 1
 	model.refreshDerived()
 	press(model, "delete")
+	if model.confirm == nil || model.confirm.kind != confirmDeleteJob {
+		t.Fatal("delete should ask for confirmation")
+	}
+	press(model, "y")
 
 	if len(model.jobs) != 1 || model.jobs[0].UID != first.UID {
 		t.Fatalf("jobs after delete = %+v", model.jobs)
@@ -1593,6 +1716,13 @@ func TestEditorFormatChangeRedownloadsTheNewSelection(t *testing.T) {
 	}
 	editor.videoSel = indexOfFormat(editor.video, "399")
 	press(model, "enter")
+	if model.confirm == nil || model.confirm.kind != confirmApplyEditor {
+		t.Fatal("applying a change to a finished download should ask for confirmation")
+	}
+	if model.editor == nil {
+		t.Fatal("editor should remain open behind the confirmation")
+	}
+	press(model, "y")
 	waitManager(t, model)
 
 	mu.Lock()
@@ -1621,6 +1751,85 @@ func TestEditorFormatChangeRedownloadsTheNewSelection(t *testing.T) {
 	}
 	if content, err := os.ReadFile(oldOutput); err != nil || string(content) != "old" {
 		t.Errorf("the previous output file was touched: %q err=%v", content, err)
+	}
+}
+
+func TestEditorApplyCancelReturnsToEditorWithoutSideEffects(t *testing.T) {
+	outDir := t.TempDir()
+	var mu sync.Mutex
+	downloads := 0
+	spawn := func(ctx context.Context, cmd, env []string) (ytdlp.Proc, error) {
+		mu.Lock()
+		downloads++
+		mu.Unlock()
+		return &yieldingProc{}, nil
+	}
+	model := newModel(t, Options{OutDir: outDir, Spawn: spawn})
+	model.manager.Prefix = []string{"yt-dlp"}
+	analyzedRow(t, model, "https://example.test/a")
+	uid := model.jobs[0].UID
+	oldOutput := filepath.Join(outDir, "old.mp4")
+	if err := os.WriteFile(oldOutput, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model.jobs[0].Status = format.Done
+	model.jobs[0].VideoID, model.jobs[0].AudioID = "137", "140"
+	model.jobs[0].Path = oldOutput
+	staging := stagedRowDir(t, model, uid)
+	stale := filepath.Join(staging, "old.part")
+	if err := os.WriteFile(stale, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	press(model, "e")
+	editor := model.editor
+	if editor == nil {
+		t.Fatal("editor did not open")
+	}
+	editor.videoSel = indexOfFormat(editor.video, "399")
+	press(model, "enter")
+	if model.confirm == nil || model.confirm.kind != confirmApplyEditor {
+		t.Fatal("apply on a finished download should ask for confirmation")
+	}
+	press(model, "esc")
+	if model.confirm != nil {
+		t.Fatal("esc should close the confirmation")
+	}
+	if model.editor == nil {
+		t.Fatal("cancel should return to the editor")
+	}
+	if model.jobs[0].VideoID != "137" || model.jobs[0].AudioID != "140" {
+		t.Errorf("selection changed after cancel: %q/%q", model.jobs[0].VideoID, model.jobs[0].AudioID)
+	}
+	if model.jobs[0].Status != format.Done {
+		t.Errorf("status changed after cancel: %q", model.jobs[0].Status)
+	}
+	if model.jobs[0].Path != oldOutput {
+		t.Errorf("path changed after cancel: %q", model.jobs[0].Path)
+	}
+	if content, err := os.ReadFile(oldOutput); err != nil || string(content) != "old" {
+		t.Errorf("output changed after cancel: %q err=%v", content, err)
+	}
+	if content, err := os.ReadFile(stale); err != nil || string(content) != "partial" {
+		t.Errorf("staging changed after cancel: %q err=%v", content, err)
+	}
+	mu.Lock()
+	gotDownloads := downloads
+	mu.Unlock()
+	if gotDownloads != 0 {
+		t.Errorf("cancel spawned %d downloads", gotDownloads)
+	}
+	if _, tracked := model.manager.Snapshot(uid); tracked {
+		t.Error("cancel should not touch the manager")
+	}
+
+	// The editor is still open; Esc closes it without applying.
+	press(model, "esc")
+	if model.editor != nil {
+		t.Fatal("esc should close the editor")
+	}
+	if model.jobs[0].VideoID != "137" || model.jobs[0].AudioID != "140" {
+		t.Errorf("selection changed after closing editor: %q/%q", model.jobs[0].VideoID, model.jobs[0].AudioID)
 	}
 }
 
@@ -1705,6 +1914,10 @@ func TestEditorFormatChangeWhileDownloadingRestartsAfterTheOldProcessExits(t *te
 	}
 	editor.videoSel = indexOfFormat(editor.video, "399")
 	press(model, "enter")
+	if model.confirm == nil || model.confirm.kind != confirmApplyEditor {
+		t.Fatal("changing format while downloading should ask for confirmation")
+	}
+	press(model, "y")
 	waitManager(t, model)
 
 	mu.Lock()
@@ -1799,6 +2012,13 @@ func TestEditorFormatChangeOnAPausedRowWaitsForDownload(t *testing.T) {
 	}
 	editor.videoSel = indexOfFormat(editor.video, "399")
 	press(model, "enter")
+	if model.confirm == nil || model.confirm.kind != confirmApplyEditor {
+		t.Fatal("changing a paused download should ask for confirmation")
+	}
+	if model.editor == nil {
+		t.Fatal("editor should remain open behind the confirmation")
+	}
+	press(model, "y")
 
 	if model.jobs[0].Status != format.Loaded {
 		t.Errorf("status after the format change = %q, want loaded", model.jobs[0].Status)
@@ -1812,7 +2032,7 @@ func TestEditorFormatChangeOnAPausedRowWaitsForDownload(t *testing.T) {
 	if got := spawn.count(); got != 1 {
 		t.Fatalf("spawned %d downloads before pressing d, want 1", got)
 	}
-	if strings.Contains(model.notice, "Already downloading") {
+	if strings.Contains(model.notice, "Ya se está descargando") {
 		t.Errorf("notice = %q", model.notice)
 	}
 
@@ -1828,7 +2048,7 @@ func TestEditorFormatChangeOnAPausedRowWaitsForDownload(t *testing.T) {
 	if second := spawn.command(1); !strings.Contains(second, "-f 399") || strings.Contains(second, "-f 137") {
 		t.Errorf("the new format never ran: %s", second)
 	}
-	if strings.Contains(model.notice, "Already downloading") {
+	if strings.Contains(model.notice, "Ya se está descargando") {
 		t.Errorf("notice after d = %q", model.notice)
 	}
 

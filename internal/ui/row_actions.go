@@ -40,11 +40,13 @@ func folderOpener(goos, path string) (string, []string) {
 func (m *Model) completedPath() (string, bool) {
 	job := m.focusedJob()
 	if job == nil {
-		m.notify("Nothing selected.")
+		m.writeLog("warn", "Nada seleccionado.")
+		m.notifyWarn("Nada seleccionado.")
 		return "", false
 	}
 	if job.Status != format.Done || strings.TrimSpace(job.Path) == "" {
-		m.notify("That row has no downloaded file.")
+		m.writeLog("warn", "Esa fila no tiene un archivo descargado.")
+		m.notifyWarn("Esa fila no tiene un archivo descargado.")
 		return "", false
 	}
 	return job.Path, true
@@ -58,8 +60,8 @@ func (m *Model) openJobFolder() {
 	}
 	name, args := folderOpener(runtime.GOOS, path)
 	if err := runFolderOpener(name, args...); err != nil {
-		m.notify("Could not open the folder: " + err.Error())
-		m.writeLog("warn", "open folder: "+err.Error())
+		m.writeLog("warn", "abrir carpeta: "+err.Error())
+		m.notifyError("No se pudo abrir la carpeta: " + err.Error())
 	}
 }
 
@@ -70,9 +72,9 @@ func (m *Model) copyJobPath() {
 		return
 	}
 	if err := writeClipboard(path); err != nil {
-		m.notify("Could not copy the path: " + err.Error())
-		m.writeLog("warn", "copy path: "+err.Error())
+		m.writeLog("warn", "copiar ruta: "+err.Error())
+		m.notifyError("No se pudo copiar la ruta: " + err.Error())
 		return
 	}
-	m.notify("Copied path: " + path)
+	m.notify("Ruta copiada: " + path)
 }

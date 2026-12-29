@@ -54,7 +54,7 @@ func TestTabsSwitchAndRender(t *testing.T) {
 	if model.page != pageDownloads {
 		t.Errorf("F1 left the page at %v", model.page)
 	}
-	if !strings.Contains(model.View(), "queue") {
+	if !strings.Contains(model.View(), "cola") {
 		t.Error("the downloads page should be back")
 	}
 }
@@ -305,12 +305,16 @@ func TestSubtitleRowsNotReachableWhenDisabled(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		press(model, "down")
 	}
+	if model.settings.row != settingsRowTheme {
+		t.Fatalf("cursor row = %d, want theme row %d when disabled (subtitle rows skipped)", model.settings.row, settingsRowTheme)
+	}
+	press(model, "up")
 	if model.settings.row != settingsRowSubtitles {
-		t.Fatalf("cursor row = %d, want subtitles row %d when disabled", model.settings.row, settingsRowSubtitles)
+		t.Fatalf("up from theme should skip hidden subtitle rows to subtitles, got %d", model.settings.row)
 	}
 	press(model, "end")
-	if model.settings.row != settingsRowSubtitles {
-		t.Fatalf("end row = %d, want %d", model.settings.row, settingsRowSubtitles)
+	if model.settings.row != settingsRowTheme {
+		t.Fatalf("end row = %d, want %d", model.settings.row, settingsRowTheme)
 	}
 }
 

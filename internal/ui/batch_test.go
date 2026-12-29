@@ -113,16 +113,18 @@ func TestAggregateProgressOmittedWhenItDoesNotFit(t *testing.T) {
 		t.Errorf("summary should fit at width 100: %q", header)
 	}
 
-	model.Update(tea.WindowSizeMsg{Width: 70, Height: 22})
+	// 76x24 is the minimum valid TUI size (S8); below it the whole screen
+	// shows the too-small state instead of the normal layout.
+	model.Update(tea.WindowSizeMsg{Width: 76, Height: 24})
 	header = headerLine(model)
 	if strings.Contains(header, "descargando") {
-		t.Errorf("summary should be omitted at width 70: %q", header)
+		t.Errorf("summary should be omitted at width 76: %q", header)
 	}
 	if !strings.Contains(header, "/home/someone/Downloads") {
-		t.Errorf("output dir should still fit at width 70: %q", header)
+		t.Errorf("output dir should still fit at width 76: %q", header)
 	}
-	if got := ansi.StringWidth(header); got > 70 {
-		t.Errorf("header width = %d, want <= 70: %q", got, header)
+	if got := ansi.StringWidth(header); got > 76 {
+		t.Errorf("header width = %d, want <= 76: %q", got, header)
 	}
 }
 
@@ -203,12 +205,12 @@ func TestBatchAlertFiresWhenLastDownloadFinishes(t *testing.T) {
 	if *alerts != 1 {
 		t.Fatalf("batch alert count = %d, want 1", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 2 done.") {
+	if !strings.Contains(model.notice, "Lote terminado: 2 listo(s).") {
 		t.Errorf("notice = %q, want the batch result", model.notice)
 	}
 	entryOK := false
 	for _, entry := range model.logLines {
-		if entry.level == "ok" && strings.Contains(entry.text, "Batch finished: 2 done.") {
+		if entry.level == "ok" && strings.Contains(entry.text, "Lote terminado: 2 listo(s).") {
 			entryOK = true
 		}
 	}
@@ -219,6 +221,36 @@ func TestBatchAlertFiresWhenLastDownloadFinishes(t *testing.T) {
 	model.Update(managerMsg{job: second})
 	if *alerts != 1 {
 		t.Errorf("a duplicate snapshot fired the alert again: %d", *alerts)
+	}
+}
+
+func TestBatchAlertDisabledSkipsEmitButKeepsLogAndNotice(t *testing.T) {
+	alerts := stubTerminalAlert(t)
+	model := newModel(t, Options{DisableBell: true})
+	queueTitles(t, model, "First")
+
+	job := model.jobs[0]
+	job.Status = format.Downloading
+	model.Update(managerMsg{job: job})
+	job.Status = format.Done
+	job.Percent = 100
+	job.Path = "/out/first.mp4"
+	model.Update(managerMsg{job: job})
+
+	if *alerts != 0 {
+		t.Fatalf("batch alert count = %d, want 0 when bell is disabled", *alerts)
+	}
+	if !strings.Contains(model.notice, "Lote terminado: 1 listo(s).") {
+		t.Errorf("notice = %q, want the batch result", model.notice)
+	}
+	entryOK := false
+	for _, entry := range model.logLines {
+		if entry.level == "ok" && strings.Contains(entry.text, "Lote terminado: 1 listo(s).") {
+			entryOK = true
+		}
+	}
+	if !entryOK {
+		t.Errorf("log lacks the batch result at ok level: %+v", model.logLines)
 	}
 }
 
@@ -245,12 +277,12 @@ func TestBatchAlertReportsFailures(t *testing.T) {
 	if *alerts != 1 {
 		t.Fatalf("batch alert count = %d, want 1", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 1 done, 1 failed.") {
+	if !strings.Contains(model.notice, "Lote terminado: 1 listo(s), 1 fallido(s).") {
 		t.Errorf("notice = %q", model.notice)
 	}
 	warned := false
 	for _, entry := range model.logLines {
-		if entry.level == "warn" && strings.Contains(entry.text, "Batch finished: 1 done, 1 failed.") {
+		if entry.level == "warn" && strings.Contains(entry.text, "Lote terminado: 1 listo(s), 1 fallido(s).") {
 			warned = true
 		}
 	}
@@ -303,7 +335,7 @@ func TestBatchAlertDoesNotFireOnCancelAndResetsTheBatch(t *testing.T) {
 	if *alerts != 1 {
 		t.Fatalf("alert count after the new batch = %d, want 1", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 1 done.") {
+	if !strings.Contains(model.notice, "Lote terminado: 1 listo(s).") {
 		t.Errorf("notice = %q, want a fresh one-row batch", model.notice)
 	}
 }
@@ -377,7 +409,7 @@ func TestBatchAlertWaitsForTheManagerToBeIdle(t *testing.T) {
 	if *alerts != 1 {
 		t.Fatalf("alert count once the manager finished = %d, want 1", *alerts)
 	}
-	if !strings.Contains(model.notice, "Batch finished: 2 done.") {
+	if !strings.Contains(model.notice, "Lote terminado: 2 listo(s).") {
 		t.Errorf("notice = %q", model.notice)
 	}
 }

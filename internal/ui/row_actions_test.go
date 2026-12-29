@@ -148,7 +148,7 @@ func TestYOnCompletedRowCopiesThePath(t *testing.T) {
 	if (*writes)[0] != path {
 		t.Errorf("clipboard = %q, want %q", (*writes)[0], path)
 	}
-	if !strings.Contains(model.notice, "Copied") {
+	if !strings.Contains(model.notice, "Ruta copiada") {
 		t.Errorf("notice = %q, want confirmation of the copy", model.notice)
 	}
 }

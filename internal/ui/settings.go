@@ -39,7 +39,8 @@ const (
 	settingsRowSubtitles     = 3
 	settingsRowSubtitleLangs = 4
 	settingsRowSubtitleMode  = 5
-	settingsRowCount         = 6
+	settingsRowTheme         = 6
+	settingsRowCount         = 7
 )
 
 // settingsState is the settings page's own cursor and widgets. It lives beside
@@ -137,6 +138,8 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 	switch key {
 	case "q":
 		return m.quit()
+	case "?":
+		m.showHelp = true
 	case "esc":
 		if m.ffmpegInstalling {
 			m.cancelFFmpegInstall()
@@ -150,16 +153,32 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 	case "f3", "alt+3":
 		m.openPage(pageHistory)
 	case "up", "k", "shift+tab":
-		m.settings.row = max(0, m.settings.row-1)
+		r := m.settings.row - 1
+		for r >= 0 && !m.settingsRowVisible(r) {
+			r--
+		}
+		if r >= 0 {
+			m.settings.row = r
+		}
 	case "down", "j", "tab":
-		m.settings.row = min(m.settingsMaxRow(), m.settings.row+1)
+		r := m.settings.row + 1
+		for r <= settingsRowTheme && !m.settingsRowVisible(r) {
+			r++
+		}
+		if r <= settingsRowTheme {
+			m.settings.row = r
+		}
 	case "home", "g":
 		m.settings.row = 0
 	case "end", "G":
-		m.settings.row = m.settingsMaxRow()
+		m.settings.row = settingsRowTheme
 	case "d":
 		if m.settings.row == settingsRowPlugins {
-			m.removeFFmpeg()
+			if m.ffmpegInstalling || !ytdlp.HasManagedFFmpeg() {
+				m.removeFFmpeg()
+			} else {
+				m.openConfirmRemoveFFmpeg()
+			}
 		}
 	case "enter", "right", " ":
 		switch m.settings.row {
@@ -179,6 +198,12 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 			if m.subtitlesEnabled {
 				m.toggleSubtitleMode()
 			}
+		case settingsRowTheme:
+			m.cycleTheme(1)
+		}
+	case "left":
+		if m.settings.row == settingsRowTheme {
+			m.cycleTheme(-1)
 		}
 	}
 	return nil
@@ -211,7 +236,8 @@ func (m *Model) startOutDirEdit() {
 func (m *Model) applyOutDir(raw string) bool {
 	dir := normalizeOutDir(raw, ytdlp.HomeDir())
 	if dir == "" {
-		m.notify("La carpeta de salida no puede quedar vacía.")
+		m.writeLog("warn", "La carpeta de salida no puede quedar vacía.")
+		m.notifyWarn("La carpeta de salida no puede quedar vacía.")
 		return false
 	}
 	m.outdir = dir
@@ -317,6 +343,7 @@ func (m *Model) saveSettings() {
 		SubtitlesEnabled: m.subtitlesEnabled,
 		SubtitleLangs:    m.subtitleLangs,
 		SubtitleMode:     m.subtitleMode,
+		Theme:            CurrentTheme(),
 	})
 	if err != nil {
 		m.writeLog("warn", "settings: no se pudo guardar: "+err.Error())
@@ -327,21 +354,49 @@ func (m *Model) syncSubtitleConfig() {
 	m.manager.SetSubtitleConfig(ytdlp.SubtitleConfig{Enabled: m.subtitlesEnabled, Mode: m.subtitleMode})
 }
 
-func (m *Model) settingsMaxRow() int {
-	if m.subtitlesEnabled {
-		return settingsRowSubtitleMode
+func (m *Model) settingsRowVisible(row int) bool {
+	if row == settingsRowSubtitleLangs || row == settingsRowSubtitleMode {
+		return m.subtitlesEnabled
 	}
-	return settingsRowSubtitles
+	return row >= 0 && row < settingsRowCount
+}
+
+func (m *Model) settingsMaxRow() int {
+	return settingsRowTheme
 }
 
 func (m *Model) clampSettingsRow() {
-	maxRow := m.settingsMaxRow()
-	if m.settings.row > maxRow {
-		m.settings.row = maxRow
+	if m.settings.row > settingsRowTheme {
+		m.settings.row = settingsRowTheme
 	}
 	if m.settings.row < 0 {
 		m.settings.row = 0
 	}
+	for m.settings.row > 0 && !m.settingsRowVisible(m.settings.row) {
+		m.settings.row--
+	}
+}
+
+func (m *Model) cycleTheme(delta int) {
+	names := ThemeNames()
+	if len(names) == 0 {
+		return
+	}
+	current := CurrentTheme()
+	index := 0
+	for i, name := range names {
+		if name == current {
+			index = i
+			break
+		}
+	}
+	next := (index + delta) % len(names)
+	if next < 0 {
+		next += len(names)
+	}
+	ApplyTheme(names[next])
+	m.saveSettings()
+	m.notify("Tema: " + CurrentTheme())
 }
 
 func (m *Model) toggleSubtitlesEnabled() {
@@ -364,7 +419,8 @@ func (m *Model) toggleSubtitlesEnabled() {
 
 func (m *Model) startSubtitleLangsEdit() {
 	if !m.subtitlesEnabled {
-		m.notify("Activá Subtítulos primero para configurar idiomas.")
+		m.writeLog("warn", "Activá Subtítulos primero para configurar idiomas.")
+		m.notifyWarn("Activá Subtítulos primero para configurar idiomas.")
 		return
 	}
 	m.settings.mode = settingsEditSubtitleLangs
@@ -384,7 +440,8 @@ func (m *Model) toggleSubtitleMode() {
 		m.subtitleMode = store.SubtitleModeSidecar
 		m.saveSettings()
 		m.syncSubtitleConfig()
-		m.notify("Para embeber subtítulos con ffmpeg tenés que instalar ffmpeg. La opción volvió a descarga aparte.")
+		m.writeLog("warn", "Para embeber subtítulos con ffmpeg tenés que instalar ffmpeg. La opción volvió a descarga aparte.")
+		m.notifyWarn("Para embeber subtítulos con ffmpeg tenés que instalar ffmpeg. La opción volvió a descarga aparte.")
 		return
 	}
 	m.subtitleMode = store.SubtitleModeEmbed
@@ -434,15 +491,18 @@ func (m *Model) ffmpegPluginValue() string {
 // build for.
 func (m *Model) startFFmpegInstall() tea.Cmd {
 	if m.ffmpegInstalling {
-		m.notify("ffmpeg ya se está descargando…")
+		m.writeLog("warn", "ffmpeg ya se está descargando…")
+		m.notifyWarn("ffmpeg ya se está descargando…")
 		return nil
 	}
 	if m.ffmpegOrigin != "" {
-		m.notify("ffmpeg ya está disponible (" + m.ffmpegOrigin + ").")
+		m.writeLog("warn", "ffmpeg ya está disponible ("+m.ffmpegOrigin+").")
+		m.notifyWarn("ffmpeg ya está disponible (" + m.ffmpegOrigin + ").")
 		return nil
 	}
 	if !ytdlp.FFmpegInstallAvailable() {
-		m.notify("Acá no hay una copia portable para descargar; instalá ffmpeg con tu gestor de paquetes.")
+		m.writeLog("warn", "Acá no hay una copia portable para descargar; instalá ffmpeg con tu gestor de paquetes.")
+		m.notifyWarn("Acá no hay una copia portable para descargar; instalá ffmpeg con tu gestor de paquetes.")
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -473,7 +533,7 @@ func (m *Model) cancelFFmpegInstall() {
 	}
 	m.ffmpegInstalling = false
 	m.writeLog("warn", "descarga de ffmpeg cancelada")
-	m.notify("Descarga de ffmpeg cancelada.")
+	m.notifyWarn("Descarga de ffmpeg cancelada.")
 }
 
 // handleFFmpegInstalled applies the result of an install. A cancellation is
@@ -486,7 +546,7 @@ func (m *Model) handleFFmpegInstalled(err error) tea.Cmd {
 			return nil
 		}
 		m.writeLog("error", "ffmpeg: "+err.Error())
-		m.notify("No se pudo instalar ffmpeg: " + err.Error())
+		m.notifyError("No se pudo instalar ffmpeg: " + err.Error())
 		return nil
 	}
 	m.applyFFmpeg()
@@ -520,16 +580,18 @@ func (m *Model) applyFFmpeg() {
 // config or beside the executable.
 func (m *Model) removeFFmpeg() {
 	if m.ffmpegInstalling {
-		m.notify("Esperá a que termine la descarga.")
+		m.writeLog("warn", "Esperá a que termine la descarga.")
+		m.notifyWarn("Esperá a que termine la descarga.")
 		return
 	}
 	if !ytdlp.HasManagedFFmpeg() {
-		m.notify("No hay una copia administrada de ffmpeg para quitar.")
+		m.writeLog("warn", "No hay una copia administrada de ffmpeg para quitar.")
+		m.notifyWarn("No hay una copia administrada de ffmpeg para quitar.")
 		return
 	}
 	if err := ytdlp.RemoveManagedFFmpeg(); err != nil {
 		m.writeLog("error", "ffmpeg: "+err.Error())
-		m.notify("No se pudo quitar ffmpeg.")
+		m.notifyError("No se pudo quitar ffmpeg.")
 		return
 	}
 	m.writeLog("dim", "copia administrada de ffmpeg eliminada")
@@ -642,6 +704,11 @@ func (m *Model) settingsPanel(rows int) []string {
 		add("    " + accentStyle.Render(m.subtitleModeLabel()))
 		add(dimStyle.Render("    Enter alterna (embeber requiere ffmpeg)"))
 	}
+
+	add("")
+	add(mark(settingsRowTheme) + titleStyle.Render("tema"))
+	add("    " + accentStyle.Render(CurrentTheme()))
+	add(dimStyle.Render("    Enter/←→ cambia"))
 
 	add("")
 	add(dimStyle.Render("  yt-dlp   " + m.ytdlpOrigin))

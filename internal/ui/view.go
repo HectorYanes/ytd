@@ -11,6 +11,8 @@ import (
 	"ytd/internal/format"
 )
 
+// Styles use the adaptive palette (see colors.go). NO_COLOR is honored by
+// lipgloss/termenv (Ascii profile strips SGR); we never force a color profile.
 var statusStyles = map[format.Status]lipgloss.Style{
 	format.Loaded:      lipgloss.NewStyle().Foreground(paletteMauve),
 	format.Downloading: lipgloss.NewStyle().Foreground(paletteSky),
@@ -39,6 +41,34 @@ const (
 	minLogHeight = 24
 )
 
+func (m *Model) tooSmallView() string {
+	msg := truncateANSI("terminal demasiado chico", m.width)
+	hint := truncateANSI(fmt.Sprintf("mínimo %dx%d · q salir", minLogWidth, minLogHeight), m.width)
+	lines := make([]string, m.height)
+	for i := range lines {
+		lines[i] = padRight("", m.width)
+	}
+	switch {
+	case m.height <= 0:
+		return ""
+	case m.height == 1:
+		lines[0] = padRight(msg, m.width)
+	default:
+		mid := m.height / 2
+		msgRow := mid - 1
+		hintRow := mid
+		if msgRow < 0 {
+			msgRow = 0
+			hintRow = min(1, m.height-1)
+		}
+		lines[msgRow] = padRight(msg, m.width)
+		if hintRow != msgRow {
+			lines[hintRow] = padRight(hint, m.width)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // contentWidth is the main column's width, excluding the vertical log panel.
 func (m *Model) contentWidth() int {
 	if m.bodyWidth > 0 {
@@ -53,11 +83,20 @@ func (m *Model) panelInner() int { return max(8, m.contentWidth()-2) }
 // View renders the whole screen: a header, a URL field, and a body split
 // between the queue/format explorer and, when open, a vertical log panel.
 func (m *Model) View() string {
+	if m.width <= 0 {
+		return ""
+	}
+	if m.width < minLogWidth || m.height < minLogHeight {
+		return m.tooSmallView()
+	}
+	if m.confirm != nil {
+		return m.confirmView()
+	}
 	if m.editor != nil {
 		return m.editorView()
 	}
-	if m.width <= 0 {
-		return ""
+	if m.showHelp {
+		return m.helpView()
 	}
 	if m.page == pageSettings {
 		return m.settingsView()
@@ -123,7 +162,14 @@ func (m *Model) View() string {
 	if len(m.muxed) > 0 {
 		muxedRows = formatRows
 		if stacked {
-			muxedRows = max(1, (formatRows-3)/2)
+			// Muxed rows are rare (usually just the 360p stream), so the
+			// muxed panel shows at most two rows and the video/audio panel
+			// keeps the rest of the height.
+			const maxMuxedRows = 2
+			muxedRows = min(len(m.muxed), maxMuxedRows)
+			if formatRows-3-muxedRows < 1 {
+				muxedRows = max(1, formatRows-4)
+			}
 			formatRows = max(1, formatRows-3-muxedRows)
 		}
 	}
@@ -181,7 +227,7 @@ func (m *Model) View() string {
 		for len(entries) < bodyH-2 {
 			entries = append(entries, "")
 		}
-		box := boxLines("log", entries, logWidth, false)
+		box := boxLines("registro", entries, logWidth, false)
 		lines = append(lines, joinColumns(main, m.contentWidth(), box, bodyH)...)
 	} else {
 		lines = append(lines, main...)
@@ -216,12 +262,16 @@ func (m *Model) headerView() string {
 			leftWidth += 2
 		}
 		start := leftWidth
+		label := " " + tab.label
 		if tab.page == m.page {
-			parts = append(parts, activeTabStyle.Render(tab.label))
-		} else {
-			parts = append(parts, headerStyle.Render(tab.label))
+			label = "›" + tab.label
 		}
-		leftWidth += lipgloss.Width(tab.label)
+		if tab.page == m.page {
+			parts = append(parts, activeTabStyle.Render(label))
+		} else {
+			parts = append(parts, headerStyle.Render(label))
+		}
+		leftWidth += lipgloss.Width(label)
 		m.hit.tabs[tab.page] = [2]int{start, leftWidth}
 	}
 
@@ -258,7 +308,7 @@ func (m *Model) urlView() string {
 	case m.area == areaURL:
 		line = m.urlInput.View()
 	case m.urlInput.Value() == "":
-		line = "› paste a URL and press Enter"
+		line = "› pegá una URL y presioná Enter"
 	default:
 		line = "› " + m.urlInput.Value()
 	}
@@ -286,6 +336,7 @@ func boxLines(title string, body []string, width int, focused bool) []string {
 	style := borderIdle
 	if focused {
 		style = borderFocus
+		title = "› " + title
 	}
 	title = truncate(title, max(1, width-6))
 	prefix := "╭─ " + title + " "
@@ -387,8 +438,9 @@ func queueHeader(cols []queueColumn) string {
 // queuePanel renders the column header plus up to rows rows, scrolled so the
 // focused job stays visible.
 func (m *Model) queuePanel(rows int) ([]string, panelHit) {
-	cols := queueColumns(m.panelInner())
-	body := []string{dimStyle.Render(queueHeader(cols))}
+	inner := m.panelInner()
+	cols := queueColumns(max(1, inner-2))
+	body := []string{dimStyle.Render("  " + queueHeader(cols))}
 	window := panelHit{}
 	if rows <= 0 {
 		return body, window
@@ -411,9 +463,9 @@ func (m *Model) queuePanel(rows int) ([]string, panelHit) {
 		position := start + offset
 		if position >= len(order) {
 			if offset == 0 && len(order) == 0 {
-				message := "  (empty) paste a URL above"
+				message := "  (vacía) pegá una URL arriba"
 				if strings.TrimSpace(m.queueFilterInput.Value()) != "" {
-					message = "  (no rows match the queue filter)"
+					message = "  (ninguna fila coincide con el filtro de la cola)"
 				}
 				body = append(body, dimStyle.Render(message))
 			} else {
@@ -427,16 +479,16 @@ func (m *Model) queuePanel(rows int) ([]string, panelHit) {
 	return body, window
 }
 
-// queuePanelTitle shows queue · N normally and queue · matches/total while the
+// queuePanelTitle shows cola · N normally and cola · matches/total while the
 // queue filter hides rows.
 func (m *Model) queuePanelTitle() string {
 	if len(m.jobs) == 0 {
-		return "queue"
+		return "cola"
 	}
 	if strings.TrimSpace(m.queueFilterInput.Value()) != "" {
-		return fmt.Sprintf("queue · %d/%d", len(m.queueView), len(m.jobs))
+		return fmt.Sprintf("cola · %d/%d", len(m.queueView), len(m.jobs))
 	}
-	return m.panelTitle("queue", len(m.jobs))
+	return m.panelTitle("cola", len(m.jobs))
 }
 
 func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused bool) string {
@@ -463,13 +515,18 @@ func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused 
 			cells[position] = job.SizeLabel()
 		}
 	}
+	marker := "  "
+	if focused {
+		marker = "› "
+	}
+	inner := m.panelInner()
 	raw := joinCells(widths, cells)
 	if focused {
 		style := cursorOffStyle
 		if m.area == areaQueue {
 			style = cursorOnStyle
 		}
-		return style.Render(padRight(raw, m.panelInner()))
+		return style.Render(padRight(marker+raw, inner))
 	}
 	parts := make([]string, len(cols))
 	for position, column := range cols {
@@ -482,7 +539,7 @@ func (m *Model) queueRow(cols []queueColumn, job format.Job, index int, focused 
 		}
 		parts[position] = text
 	}
-	return truncateANSI(strings.Join(parts, " "), m.panelInner())
+	return truncateANSI(marker+strings.Join(parts, " "), inner)
 }
 
 // speedText keeps the number and unit; the column title already says velocidad.
@@ -506,20 +563,37 @@ func statusCell(job format.Job, width int) string {
 		return format.StatusLabel(job.Status, job.Percent)
 	}
 	whole := clamp(int(job.Percent+0.5), 0, 100)
-	barWidth := max(4, width-6)
-	filled := barWidth * whole / 100
-	// Below ten percent a whole number would sit on "0%" for a long while on a
-	// big or slow transfer, which reads as a stuck download; the tenth shows the
-	// movement without widening the cell.
 	label := fmt.Sprintf("%4.0f%%", float64(whole))
 	if job.Percent < 9.95 {
 		label = fmt.Sprintf("%4.1f%%", math.Max(0, job.Percent))
 	}
-	bar := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled) + label
-	if job.Status == format.Paused && job.PartTotal > 0 {
-		return bar + fmt.Sprintf(" p%d/%d", job.PartCurrent, job.PartTotal)
+	if job.Status == format.Paused {
+		part := ""
+		if job.PartTotal > 0 {
+			part = fmt.Sprintf(" p%d/%d", job.PartCurrent, job.PartTotal)
+		}
+		if part != "" {
+			if text := "pausada" + part; len([]rune(text)) <= width {
+				return text
+			}
+		}
+		compact := fmt.Sprintf("%d%%", whole)
+		if job.Percent < 9.95 {
+			compact = fmt.Sprintf("%.1f%%", math.Max(0, job.Percent))
+		}
+		for _, pct := range []string{label, " " + compact, compact} {
+			if text := "pausada" + pct; len([]rune(text)) <= width {
+				return text
+			}
+		}
+		if len([]rune(compact)) > width {
+			return string([]rune(compact)[:max(0, width)])
+		}
+		return compact
 	}
-	return bar
+	barWidth := max(4, width-6)
+	filled := barWidth * whole / 100
+	return strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled) + label
 }
 
 // ---------------------------------------------------------------------------
@@ -539,7 +613,7 @@ func (m *Model) queueFilterView() string {
 	} else if value := m.queueFilterInput.Value(); value != "" {
 		left = "/ " + value
 	} else {
-		left = dimStyle.Render("/ filter queue: title, channel, url…")
+		left = dimStyle.Render("/ filtrar cola: título, canal, url…")
 	}
 	count := fmt.Sprintf("%d/%d", len(m.queueView), len(m.jobs))
 	return truncateANSI(" "+left+"    "+dimStyle.Render(count), m.contentWidth())
@@ -559,9 +633,9 @@ func (m *Model) filterView() string {
 	} else if value := m.filterInput.Value(); value != "" {
 		left = "/ " + value
 	} else {
-		left = dimStyle.Render("/ filter: 1080, av1, opus…")
+		left = dimStyle.Render("/ filtrar: 1080, av1, opus…")
 	}
-	tags := fmt.Sprintf("ext:%s  sized:%s  hls:%s  compat:%s",
+	tags := fmt.Sprintf("ext:%s  tamaño:%s  hls:%s  compat:%s",
 		containerOptions[m.contIdx],
 		onOff(m.onlySize), onOff(!m.hideHLS), onOff(m.compatOnly))
 	return truncateANSI(" "+left+"    "+dimStyle.Render(tags), m.contentWidth())
@@ -569,9 +643,9 @@ func (m *Model) filterView() string {
 
 func onOff(on bool) string {
 	if on {
-		return accentStyle.Render("on")
+		return accentStyle.Render("sí")
 	}
-	return dimStyle.Render("off")
+	return dimStyle.Render("no")
 }
 
 // ---------------------------------------------------------------------------
@@ -596,12 +670,60 @@ func colsWidth(cols []colSpec) int {
 	return total + max(0, len(cols)-1)
 }
 
-// fitColumns keeps the columns that fit, dropping the least important ones
-// from the end.
+// fitColumns distributes available width equally across columns. The "sel"
+// column is kept fixed; the remaining width is shared by the other columns.
+// If columns would become too narrow, it drops the least important ones from
+// the end.
 func fitColumns(width int, cols []colSpec) []colSpec {
 	out := append([]colSpec(nil), cols...)
-	for len(out) > 3 && colsWidth(out) > width {
+	const minColWidth = 4
+	const selWidth = 3
+	fixedSel := len(out) > 0 && out[0].key == "sel"
+	for len(out) > 1 {
+		gaps := max(0, len(out)-1)
+		available := width - gaps
+		fixed := 0
+		flexible := len(out)
+		if fixedSel {
+			fixed = selWidth
+			flexible = len(out) - 1
+		}
+		if flexible <= 0 || (available-fixed)/max(1, flexible) >= minColWidth {
+			break
+		}
 		out = out[:len(out)-1]
+	}
+	if len(out) == 0 {
+		return out
+	}
+	gaps := max(0, len(out)-1)
+	available := width - gaps
+	if fixedSel {
+		flexible := len(out) - 1
+		if flexible <= 0 {
+			out[0].width = max(selWidth, available)
+			return out
+		}
+		remaining := max(flexible*minColWidth, available-selWidth)
+		base := remaining / flexible
+		extra := remaining % flexible
+		out[0].width = selWidth
+		for i := 1; i < len(out); i++ {
+			out[i].width = base
+			if (i - 1) < extra {
+				out[i].width++
+			}
+		}
+		return out
+	}
+	available = max(len(out)*minColWidth, available)
+	base := available / len(out)
+	extra := available % len(out)
+	for i := range out {
+		out[i].width = base
+		if i < extra {
+			out[i].width++
+		}
 	}
 	return out
 }
@@ -614,7 +736,7 @@ func videoColumns(width int) []colSpec {
 		{"vcodec", "vcodec", 9},
 		{"fps", "fps", 4},
 		{"br", "br", 7},
-		{"size", "size", 8},
+		{"size", "tamaño", 8},
 	})
 }
 
@@ -623,8 +745,11 @@ func audioColumns(width int) []colSpec {
 	return fitColumns(width, []colSpec{
 		{"sel", "sel", 3},
 		{"acodec", "acodec", 9},
+		{"ext", "ext", 5},
+		{"lang", "idioma", 7},
 		{"br", "br", 7},
-		{"size", "size", 8},
+		{"quality", "calidad", 10},
+		{"size", "tamaño", 8},
 	})
 }
 
@@ -637,7 +762,7 @@ func muxedColumns(width int) []colSpec {
 		{"acodec", "acodec", 9},
 		{"fps", "fps", 4},
 		{"br", "br", 7},
-		{"size", "size", 8},
+		{"size", "tamaño", 8},
 	})
 }
 
@@ -647,7 +772,7 @@ func (m *Model) videoPanelTitle() string {
 	if m.stage == stageAudio {
 		name = "audio"
 		if job := m.focusedJob(); job != nil && job.VideoID != "" {
-			name += " for " + job.VideoID
+			name += " para " + job.VideoID
 		}
 	}
 	if m.stage == stageSubtitle {
@@ -681,7 +806,7 @@ func (m *Model) formatsPanel(rows int) ([]string, panelHit) {
 		builder = audioColumns
 	}
 	return m.formatTable(builder, m.visible, m.fmtCursor, rows, m.area == areaFormats,
-		"(no formats match — adjust the filter)")
+		"(no hay formatos — ajustá el filtro)")
 }
 
 func (m *Model) subtitleTable(rows int) ([]string, panelHit) {
@@ -713,8 +838,14 @@ func (m *Model) subtitleTable(rows int) ([]string, panelHit) {
 				selected = job.SubtitleLang == m.visibleSubs[index-1].Lang
 			}
 		}
+		focused := index == m.subtitleCursor
 		mark := "   "
-		if selected {
+		switch {
+		case focused && selected:
+			mark = "›● "
+		case focused:
+			mark = "›  "
+		case selected:
 			mark = " ● "
 		}
 		if index == 0 {
@@ -758,14 +889,15 @@ func (m *Model) subtitleTable(rows int) ([]string, panelHit) {
 // muxedPanel renders the progressive (video+audio) formats table.
 func (m *Model) muxedPanel(rows int) ([]string, panelHit) {
 	return m.formatTable(muxedColumns, m.muxed, m.muxedCursor, rows, m.area == areaMuxed,
-		"(no muxed formats)")
+		"(no hay formatos muxed)")
 }
 
 // formatTable renders a column header plus up to rows rows, scrolled so the
 // cursor stays visible.
 func (m *Model) formatTable(builder columnBuilder, entries []format.Fmt, cursor, rows int, active bool, empty string) ([]string, panelHit) {
-	cols := builder(m.panelInner())
-	body := []string{dimStyle.Render(formatHeader(cols))}
+	inner := m.panelInner()
+	cols := builder(max(1, inner-2))
+	body := []string{dimStyle.Render("  " + formatHeader(cols))}
 	window := panelHit{}
 	if rows <= 0 {
 		return body, window
@@ -808,12 +940,17 @@ func (m *Model) formatRow(cols []colSpec, candidate format.Fmt, cursor, active b
 		raw[i] = padRight(truncate(values[c.key], c.width), c.width)
 	}
 	plain := strings.Join(raw, " ")
+	marker := "  "
+	if cursor {
+		marker = "› "
+	}
+	inner := m.panelInner()
 	if cursor {
 		style := cursorOffStyle
 		if active {
 			style = cursorOnStyle
 		}
-		return style.Render(padRight(plain, m.panelInner()))
+		return style.Render(padRight(marker+plain, inner))
 	}
 	parts := make([]string, len(cols))
 	for i, c := range cols {
@@ -823,7 +960,7 @@ func (m *Model) formatRow(cols []colSpec, candidate format.Fmt, cursor, active b
 		}
 		parts[i] = text
 	}
-	return truncateANSI(strings.Join(parts, " "), m.panelInner())
+	return truncateANSI(marker+strings.Join(parts, " "), inner)
 }
 
 func (m *Model) formatValues(candidate format.Fmt) map[string]string {
@@ -842,13 +979,16 @@ func (m *Model) formatValues(candidate format.Fmt) map[string]string {
 		}
 	}
 	return map[string]string{
-		"sel":    mark,
-		"res":    candidate.Resolution(),
-		"vcodec": firstNonEmpty(candidate.VCodecName(), "—"),
-		"acodec": firstNonEmpty(candidate.ACodecName(), "—"),
-		"fps":    fpsLabel(candidate),
-		"br":     format.HumanBitrate(candidate.TBR),
-		"size":   format.HumanSize(candidate.Size),
+		"sel":     mark,
+		"res":     candidate.Resolution(),
+		"vcodec":  firstNonEmpty(candidate.VCodecName(), "—"),
+		"acodec":  firstNonEmpty(candidate.ACodecName(), "—"),
+		"fps":     fpsLabel(candidate),
+		"br":      format.HumanBitrate(candidate.TBR),
+		"ext":     firstNonEmpty(candidate.Ext, "—"),
+		"lang":    firstNonEmpty(candidate.Language, "—"),
+		"quality": firstNonEmpty(candidate.Note, "—"),
+		"size":    format.HumanSize(candidate.Size),
 	}
 }
 
@@ -955,45 +1095,70 @@ func cellsOf(line []rune) int {
 
 func (m *Model) footerView() string {
 	if m.page == pageSettings {
-		segments := []string{"F1 descargas", "F3 historial", "↑↓ mover", "enter editar", "d quitar"}
-		tail := "q salir"
-		switch m.settings.mode {
-		case settingsEditOutDir:
-			segments = []string{"enter aplicar", "esc cancelar"}
-			tail = ""
-		case settingsPickBrowser:
-			segments = []string{"↑↓ mover", "enter elegir", "esc cancelar"}
-			tail = ""
+		segs, tail := settingsFooterBindings(m.settings.mode, m.ffmpegInstalling)
+		segments := make([]string, 0, len(segs))
+		for _, b := range segs {
+			segments = append(segments, b.footer())
 		}
-		if m.ffmpegInstalling {
-			segments = []string{"esc cancelar"}
-			tail = ""
+		tailStr := ""
+		if len(tail) > 0 {
+			parts := make([]string, 0, len(tail))
+			for _, b := range tail {
+				parts = append(parts, b.footer())
+			}
+			tailStr = strings.Join(parts, " · ")
 		}
-		return m.footerLine(segments, tail)
+		return m.footerLine(segments, tailStr)
 	}
 	if m.page == pageHistory {
 		return m.footerLine([]string{
 			"F1 descargas", "F2 ajustes", "↑↓ mover", "enter/d re-encolar", "y copiar URL", "c limpiar historial",
 		}, "q salir")
 	}
-	return m.footerLine([]string{
-		"tab pane", "↑↓ move", "shift+↑↓ reorder", "enter pick", "← back", "d download", "e edit",
-		"s start", "space pausa", "x cancel", "f filter", "/ queue filter",
-		"l log", "F2 ajustes", "F3 historial",
-	}, "q quit")
+	segs := downloadsFooterBindings()
+	segments := make([]string, 0, len(segs))
+	for _, b := range segs {
+		segments = append(segments, b.footer())
+	}
+	tailParts := make([]string, 0, len(downloadsFooterTail()))
+	for _, b := range downloadsFooterTail() {
+		tailParts = append(tailParts, b.footer())
+	}
+	return m.footerLine(segments, strings.Join(tailParts, " · "))
 }
 
 // footerLine fits as many segments as the width allows and always keeps tail.
+// When a notice is active it is shown alongside the full footer; the footer is
+// never hidden (the tail/keys stay visible).
 func (m *Model) footerLine(segments []string, tail string) string {
-	if m.notice != "" {
-		room := max(5, m.width-lipgloss.Width(tail)-3)
-		notice := warnStyle.Render(" " + truncate(m.notice, room))
-		if tail == "" {
-			return truncateANSI(notice, m.width)
-		}
-		return truncateANSI(notice+"  "+footerStyle.Render(tail), m.width)
+	if m.notice == "" {
+		full := m.fullFooterLine(segments, tail, 0)
+		return footerStyle.Render(padRight(truncate(full, m.width), m.width))
 	}
-	room := m.width - lipgloss.Width(tail) - 3
+	notice := m.noticeText()
+	// Reserve room for the notice so it can be shown, while keeping the full
+	// footer (segments + tail) visible. The footer/keymaps are never truncated.
+	reserved := min(lipgloss.Width(notice)+2, max(16, m.width/3))
+	full := m.fullFooterLine(segments, tail, reserved)
+	fullWidth := lipgloss.Width(full)
+	room := m.width - fullWidth - 2
+	if room > 0 {
+		n := truncate(notice, room)
+		style := warnStyle
+		if m.noticeKind == noticeError {
+			style = errorStyle
+		}
+		return style.Render(n) + "  " + footerStyle.Render(full)
+	}
+	// Width is tight: keep the full footer visible and drop the notice.
+	return footerStyle.Render(truncate(m.fullFooterLine(segments, tail, 0), m.width))
+}
+
+func (m *Model) fullFooterLine(segments []string, tail string, reserved int) string {
+	room := m.width - lipgloss.Width(tail) - 3 - reserved
+	if room < 0 {
+		room = 0
+	}
 	left := ""
 	for _, segment := range segments {
 		candidate := segment
@@ -1013,8 +1178,7 @@ func (m *Model) footerLine(segments []string, tail string) string {
 			line = left + " · " + tail
 		}
 	}
-	line = padRight(truncate(line, m.width), m.width)
-	return footerStyle.Render(line)
+	return truncate(line, m.width)
 }
 
 // ---------------------------------------------------------------------------
@@ -1069,4 +1233,24 @@ func placeCenter(content string, width, height int) string {
 		padded = append(padded, prefix+line)
 	}
 	return strings.Join(padded, "\n")
+}
+
+func clampScreen(s string, width, height int) string {
+	if width <= 0 || height <= 0 {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for i, line := range lines {
+		if lipgloss.Width(line) > width {
+			lines[i] = truncateANSI(line, width)
+		}
+	}
+	// Pad to exact height so full-screen modals match layout invariants.
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
 }
