@@ -38,6 +38,7 @@ var (
 	kbTheme       = keyBinding{"t", "tema"}
 	kbSettings    = keyBinding{"F2", "ajustes"}
 	kbDownloads   = keyBinding{"F1", "descargas"}
+	kbHistory     = keyBinding{"F3", "historial"}
 	kbHelp        = keyBinding{"?", "ayuda"}
 	kbQuit        = keyBinding{"q", "salir"}
 
@@ -69,7 +70,7 @@ var (
 func downloadsFooterBindings() []keyBinding {
 	return []keyBinding{
 		kbTab, kbMove, kbReorder, kbPick, kbBack, kbDownload, kbEdit,
-		kbStart, kbPause, kbCancel, kbFilter, kbQueueFilter, kbLog, kbTheme, kbSettings,
+		kbStart, kbPause, kbCancel, kbFilter, kbQueueFilter, kbLog, kbTheme, kbSettings, kbHistory,
 	}
 }
 
@@ -87,7 +88,7 @@ func settingsFooterBindings(mode settingsMode, installing bool) ([]keyBinding, [
 	case settingsPickBrowser:
 		return []keyBinding{kbSetMove, kbChoose, kbEsc}, nil
 	default:
-		return []keyBinding{kbDownloads, kbSetMove, kbSetEdit, kbSetRemove}, []keyBinding{kbHelp, kbQuit}
+		return []keyBinding{kbDownloads, kbHistory, kbSetMove, kbSetEdit, kbSetRemove}, []keyBinding{kbHelp, kbQuit}
 	}
 }
 
@@ -96,7 +97,7 @@ func helpSections() []keySection {
 		{
 			Title: "General",
 			Bindings: []keyBinding{
-				kbTab, kbHelp, kbQuit, kbCtrlC, kbSettings, kbDownloads, kbLog, kbTheme, kbPaste,
+				kbTab, kbHelp, kbQuit, kbCtrlC, kbSettings, kbDownloads, kbHistory, kbLog, kbTheme, kbPaste,
 			},
 		},
 		{

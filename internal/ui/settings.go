@@ -19,6 +19,7 @@ type page int
 const (
 	pageDownloads page = iota
 	pageSettings
+	pageHistory
 )
 
 // settingsMode is what the settings page is doing with the keyboard.
@@ -149,6 +150,8 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) tea.Cmd {
 		m.openPage(pageDownloads)
 	case "f2", "alt+2":
 		// Already here.
+	case "f3", "alt+3":
+		m.openPage(pageHistory)
 	case "up", "k", "shift+tab":
 		r := m.settings.row - 1
 		for r >= 0 && !m.settingsRowVisible(r) {

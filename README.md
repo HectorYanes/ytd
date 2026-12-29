@@ -144,6 +144,7 @@ defaults can be set with `YTD_NO_MOUSE`, `YTD_NO_ALT_SCREEN`, and `YTD_NO_BELL`
 | `l` | show or hide the log |
 | `?` | open help |
 | `F2` / click `Ajustes` | open the settings page |
+| `F3` / click `Historial` | open the download history page |
 | `F1` / click `Descargas` | back to the queue |
 | `q` | quit (`Ctrl+C` works everywhere) |
 

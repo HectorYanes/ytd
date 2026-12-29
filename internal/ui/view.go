@@ -101,6 +101,9 @@ func (m *Model) View() string {
 	if m.page == pageSettings {
 		return m.settingsView()
 	}
+	if m.page == pageHistory {
+		return m.historyView()
+	}
 	H, W := m.height, m.width
 
 	sideLog := m.showLog && m.logFits()
@@ -251,6 +254,7 @@ func (m *Model) headerView() string {
 	}{
 		{pageDownloads, "Descargas"},
 		{pageSettings, "Ajustes"},
+		{pageHistory, "Historial"},
 	}
 	for index, tab := range tabs {
 		if index > 0 {
@@ -1106,6 +1110,11 @@ func (m *Model) footerView() string {
 		}
 		return m.footerLine(segments, tailStr)
 	}
+	if m.page == pageHistory {
+		return m.footerLine([]string{
+			"F1 descargas", "F2 ajustes", "↑↓ mover", "enter/d re-encolar", "y copiar URL", "c limpiar historial",
+		}, "q salir")
+	}
 	segs := downloadsFooterBindings()
 	segments := make([]string, 0, len(segs))
 	for _, b := range segs {
@@ -1116,7 +1125,6 @@ func (m *Model) footerView() string {
 		tailParts = append(tailParts, b.footer())
 	}
 	return m.footerLine(segments, strings.Join(tailParts, " · "))
-
 }
 
 // footerLine fits as many segments as the width allows and always keeps tail.
